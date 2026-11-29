@@ -257,6 +257,20 @@ button.link { border: none; background: none; padding: 0; color: var(--you); tex
 .step summary { cursor: pointer; color: var(--sub); }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: var(--chip); padding: 1px 5px; border-radius: 4px; }
 .error { color: var(--bad); font-size: 14px; }
+/* 画面の中の確かめ・知らせ（confirm・alert の代わり） */
+.overlay.ask { z-index: 30; }
+.ask-text { white-space: pre-line; }
+/* 入力欄の上：解答として扱うかの2択・送れなかった知らせ */
+.composer-note { margin: 0 0 6px; font-size: 14px; }
+.composer-note p { margin: 0; }
+.composer-note .row { flex-wrap: wrap; justify-content: flex-end; }
+/* 部屋の人の印（つなぎ直し中・いない） */
+.presence { font-size: 11px; color: var(--sub); margin-left: 3px; }
+/* 履歴を読み返している間に、新しい返答が来た */
+.log-below { position: sticky; bottom: 4px; display: block; margin: 0 auto; font-size: 13px; padding: 6px 14px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+/* 参加者：ホストとつながっていない */
+.net-banner { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 25; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 32px); background: #222; color: #fff; font-size: 14px; padding: 8px 12px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
+.net-banner button { font-size: 13px; padding: 4px 10px; background: #fff; color: #222; border-color: #fff; }
 </style>
 </head>
 <body>
@@ -318,6 +332,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
       <div class="parent-panel hidden" id="parent-panel"></div>
       <div class="composer">
         <div class="turn-now" id="turn-now"></div>
+        <div class="composer-note hidden" id="composer-note"></div>
         <textarea id="input" placeholder="質問（例：それは食べ物ですか？）か、真相を書いてください"></textarea>
         <div class="row">
           <span class="hint" id="hint">Ctrl/⌘＋Enterで質問</span>
@@ -687,7 +702,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 'use strict';
 // ---- 保存（localStorage は必ず honkowa-soup- プレフィックス） ----
 // リリース時に release.yml がタグ名（例: v0.1.2）へ置き換える
-const APP_VERSION = 'v0.1.59';
+const APP_VERSION = 'v0.1.60';
 const versionLabel = APP_VERSION.startsWith('__') ? 'バージョン：開発版' : `バージョン：${APP_VERSION}`;
 const LS = 'honkowa-soup-';
 let storageWarned = false;
@@ -1196,18 +1211,18 @@ async function openInvite(code) {
   history.replaceState(null, '', location.pathname);
   const d = await decodeJson(code);
   if (!d || !d.r || !d.t) throw new Error('招待リンクの形式が正しくありません。');
-  if (d.r === myRepo.repo) { alert('これはあなた自身の問題集の招待リンクです。'); return; }
+  if (d.r === myRepo.repo) { tell('これはあなた自身の問題集の招待リンクです。'); return; }
   const kind = d.w ? '問題の追加もできます' : '読み取り専用です';
   const intro = settings.key || settings.groqKey ? '' :
     '「本当にあった怖いスープ」への招待です。実際の記録をもとにした謎を、AIや友達と順番に質問しながら解く水平思考クイズです。\n' +
     'AIと遊ぶには Google の Gemini APIキー（無料）が1つ要ります。誰か1人が出題者になって遊ぶなら、キーは要りません（一覧の上の「⚙ 編集」で切り替え）。\n\n';
-  if (!confirm(`${intro}「${d.n || d.r}」の問題集を読み込みますか？\n（${kind}。答えは答え合わせまで表示されません）`)) return;
+  if (!await ask(`${intro}「${d.n || d.r}」の問題集を読み込みますか？\n（${kind}。答えは答え合わせまで表示されません）`, '読み込む')) return;
   const pkgs = (await fetchRepoPuzzles(d.r, d.t)).pkgs;
   collections = [...collections.filter(c => c.repo !== d.r), { repo: d.r, token: d.t, name: String(d.n || d.r), writable: !!d.w }];
   save('collections', collections);
   repoCache[d.r] = pkgs; saveRepoCache();
   rebuildPuzzles();
-  alert(`「${d.n || d.r}」の問題集（${pkgs.length}問）を読み込みました。` + (settings.key || settings.groqKey || judgeMode === 'human' ? '' : '\nAIと遊ぶ場合は、「設定」で Gemini APIキーを入れてください（人が出題者になって遊ぶならキーは要りません）。') + (d.w ? '\n「＋ 問題を作る・追加」で、この問題集に問題を追加できます。作った問題の答えは、作ったあなた以外には見えません。' : ''));
+  tell(`「${d.n || d.r}」の問題集（${pkgs.length}問）を読み込みました。` + (settings.key || settings.groqKey || judgeMode === 'human' ? '' : '\nAIと遊ぶ場合は、「設定」で Gemini APIキーを入れてください（人が出題者になって遊ぶならキーは要りません）。') + (d.w ? '\n「＋ 問題を作る・追加」で、この問題集に問題を追加できます。作った問題の答えは、作ったあなた以外には見えません。' : ''));
 }
 function removeCollection(repo) {
   collections = collections.filter(c => c.repo !== repo); save('collections', collections);
@@ -1218,7 +1233,7 @@ function removeCollection(repo) {
 // ---- ファイルへの書き出し・読み込み ----
 function exportPuzzlesFile() {
   const list = Object.values(pkgIndex).map(({ pkg }) => pkgFlat(pkg));
-  if (!list.length) { alert('書き出す問題がありません（追加した問題だけを書き出します）。'); return; }
+  if (!list.length) { tell('書き出す問題がありません（追加した問題だけを書き出します）。'); return; }
   const d = new Date(), stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
   saveFile(new Blob([JSON.stringify(list, null, 2)], { type: 'application/json' }), `honkowa-soup-puzzles-${stamp}.json`);
 }
@@ -1548,6 +1563,7 @@ function scoresLine(g = game) { return g.players.map((p, i) => `${p.name} ${g.sc
 // showDone: 部屋ではない対戦が終わっていたら、新しく始めずにその結果を出す（新しく始めるのは結果画面の「もう一度遊ぶ」）
 async function startPuzzle(puzzle, showDone = true) {
   lastError = null;
+  composerNote('');
   const saved = loadGames()[puzzle.id];
   if (showDone && saved && saved.finished && !saved.room && !roomNewGame && saved.puzzle) {
     let ans = null;
@@ -1586,6 +1602,7 @@ async function playerMove(kind) {
   const text = input.value.trim();
   if (!text) return;
   const by = game.turn;
+  composerNote(''); logToBottom = true;
   if (game.room && game.judge === 'human') { input.value = ''; return hostMove(by, kind, text); }
   const g = game;
   setBusy(true, `審判が${pName(by)}の${kind === 'question' ? '質問' : '解答'}を判定しています…`);
@@ -1616,8 +1633,11 @@ async function applyMove(by, kind, text) {
       if (!isAI(by)) {
         // 部屋で別の端末の人の手なら、その人の端末で確かめてもらう（送り直されたら解答として判定）
         if (isRemote(by)) { roomSendTo(pName(by), { t: 'confirm-answer', text }); return false; }
-        const asAnswer = confirm('この質問は真相をまとめて当てにいく形なので、解答として扱います。\n解答として判定しますか？（外れると−1）\n\n「キャンセル」で書き直せます。');
-        if (!asAnswer) return false;
+        setStatus('解答として判定するか、書き直すかを選んでください');
+        const asAnswer = await askAsAnswer(text);
+        if (game !== g || !asAnswer) return false;
+        by = g.players.indexOf(who);
+        setStatus(`審判が${pName(by)}の解答を判定しています…`);
       }
       return applyMove(by, 'answer', text);
     }
@@ -1672,14 +1692,16 @@ async function runRival() {
 
 // 1手戻す：最後の手を取り消し、得点・発見も元に戻して、その手の人の番にする。
 // 最後の手が AIプレイヤーなら、その前の人間の手まで戻す（AIの番に戻ると、すぐまたAIが打つため）
-function undoMove() {
+async function undoMove() {
   if (busy || game.finished || !game.moves.length) return;
   let k = game.moves.length - 1;
   while (k > 0 && isAI(game.moves[k].by)) k--;
   if (isAI(game.moves[k].by)) return;
   const m = game.moves[k];
   const extra = game.moves.length - 1 - k;
-  if (!confirm(`${pName(m.by)}の「${m.text}」を取り消しますか？` + (extra ? '\n（その後のAIプレイヤーの手も取り消します）' : '') + '\n得点も元に戻ります。')) return;
+  const g = game, n = game.moves.length;
+  if (!await ask(`${pName(m.by)}の「${m.text}」を取り消しますか？` + (extra ? '\n（その後のAIプレイヤーの手も取り消します）' : '') + '\n得点も元に戻ります。', '取り消す')) return;
+  if (game !== g || busy || game.finished || game.moves.length !== n) return;   // 確かめている間に手が進んだら、取り消さない
   game.moves.splice(k).forEach(x => {
     game.scores[x.by] -= x.pts;
     if (x.discovery) delete game.found[x.discovery];
@@ -1706,7 +1728,7 @@ async function shareProgress() {
     try { await navigator.share({ text }); return; }
     catch (e) { if (e.name === 'AbortError') return; }
   }
-  alert(await copyText(text) ? '問題文と経過をコピーしました。LINE などに貼り付けてください。' : 'コピーできませんでした。');
+  tell(await copyText(text) ? '問題文と経過をコピーしました。LINE などに貼り付けてください。' : 'コピーできませんでした。');
 }
 
 // ヒント：得点は変わらず手番も使わない。全員の合意で1つずつ開き、全員に見える
@@ -1723,11 +1745,12 @@ function renderHints() {
   b.textContent = shown.length < all.length ? `ヒント（残り${all.length - shown.length}）` : 'ヒントは全部出ました';
   b.disabled = busy || shown.length >= all.length;
 }
-function openHint() {
+async function openHint() {
   const all = (answerData && answerData.hints) || [];
-  const n = game.hints || 0;
+  const n = game.hints || 0, g = game;
   if (busy || game.finished || n >= all.length) return;
-  if (!confirm(`ヒント${n + 1}（全${all.length}個）を開きますか？\n\n全員に見えます。みんなが同意してから開いてください。\n得点は変わらず、手番も使いません。`)) return;
+  if (!await ask(`ヒント${n + 1}（全${all.length}個）を開きますか？\n\n全員に見えます。みんなが同意してから開いてください。\n得点は変わらず、手番も使いません。`, '開く')) return;
+  if (game !== g || game.finished || (game.hints || 0) !== n) return;
   game.hints = n + 1;
   saveGame();
   renderGame();
@@ -1737,18 +1760,22 @@ function canSkipTurn() {
   return !!(game && game.room && !client.active && !game.finished && !busy && !roomPending() && !isAI(game.turn) && pName(game.turn) !== roomMe());
 }
 // 得点は変えず、手番だけ次の人に送る
-function skipTurn() {
+async function skipTurn() {
   if (!canSkipTurn()) return;
-  if (!confirm(`${pName(game.turn)}の番を飛ばして、次の人の番にしますか？\n得点は変わりません。`)) return;
+  const g = game, turn = game.turn, n = game.moves.length;
+  if (!await ask(`${pName(game.turn)}の番を飛ばして、次の人の番にしますか？\n得点は変わりません。`, '飛ばす')) return;
+  if (game !== g || game.turn !== turn || game.moves.length !== n || !canSkipTurn()) return;   // 確かめている間に、その人が打ったら飛ばさない
   game.turn = (game.turn + 1) % game.players.length;
   saveGame();
   renderGame();
   if (isAI(game.turn)) runRival();
 }
 
-function giveUp() {
+async function giveUp() {
   if (busy || game.finished) return;
-  if (!confirm('降参して答えを見ますか？（得点はここまでの合計で決まります）')) return;
+  const g = game;
+  if (!await ask('降参して答えを見ますか？（得点はここまでの合計で決まります）', '降参する')) return;
+  if (game !== g || busy || game.finished) return;
   game.finished = true; game.result = 'giveup';
   saveGame();
   showReveal();
@@ -1778,6 +1805,7 @@ function loadScript(src, ready) {
 }
 // 直接つながらないときの中継役（game-relay）。空なら PeerJS だけで動く
 const RELAY_URL = 'https://game-relay.game-relay-worker.workers.dev';
+const PEER_WAIT = 300000;   // 途切れてから「切れた」にするまで（5分。netpeer の既定は60秒）。その間は同じつながりのまま、つなぎ直す。ホストと参加者で同じ数にする
 const loadPeer = () => loadScript('https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js', () => !!window.Peer)
   .then(() => loadScript('netpeer.js', () => !!window.NetPeer)).then(() => { NetPeer.relay = RELAY_URL; });
 const loadQr = () => loadScript('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js', () => !!window.qrcode);
@@ -1817,27 +1845,51 @@ async function openRoom(g) {
   renderRoomPanel();
   try { await loadPeer(); } catch (e) { room.status = ''; room.error = e.message; renderRoomPanel(); return; }
   if (room.groupId !== g.id || room.code !== g.room || room.peer) return;
-  const peer = new NetPeer(roomPeerId(g.room));
+  // ホストの鍵（中継役が、同じホストのつなぎ直しかを見分ける）。netpeer はタブの中（sessionStorage）にしか持たないので、
+  // タブを閉じて20秒以内に開き直すと別のホストとみなされ、中継役に断られる。部屋ごとにこの端末に残しておいて渡す
+  const hk = 'netpeer-key-' + roomPeerId(g.room), hkSaved = `host-key-${g.room}`;
+  try { const v = load(hkSaved, ''); if (v && !sessionStorage.getItem(hk)) sessionStorage.setItem(hk, v); } catch (e) { /* 渡せなければ、netpeer が新しく作る */ }
+  const peer = new NetPeer(roomPeerId(g.room), { wait: PEER_WAIT });
+  try { const v = sessionStorage.getItem(hk); if (v && v !== load(hkSaved, '')) save(hkSaved, v); } catch (e) { /* 残せなくても、このタブでは動く */ }
   room.peer = peer;
   peer.on('open', () => { room.status = '開いています'; room.error = ''; renderRoomPanel(); });
   peer.on('error', e => {
     room.status = '';
-    room.error = e.type === 'unavailable-id' ? 'この部屋は、別の端末かタブで開かれています。そちらの画面を閉じてから「開き直す」を押してください。'
+    room.error = e.type === 'unavailable-id' && e.message === 'replaced' ? 'この部屋は、別のタブで開き直されました。こちらで続けるときは「開き直す」を押してください。'
+      : e.type === 'unavailable-id' ? 'この部屋は、別の端末かタブで開かれています。そちらの画面を閉じてから「開き直す」を押してください。'
       : ['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type) ? '仲介サーバーにつながりません。通信状態を確かめて「開き直す」を押してください。'
       : `部屋を開けませんでした（${e.type}）`;
+    // 別のタブがこの部屋を開き直した：こちらは閉じる（直接つながっている参加者を、こちらに残さない。取り合いもしない）
+    if (e.type === 'unavailable-id' && e.message === 'replaced' && room.peer === peer) {
+      try { peer.destroy(); } catch (x) { /* 閉じる途中の失敗は無視 */ }
+      room.peer = null; room.conns = []; room.requests = []; renderJoinRequests();
+    }
     renderRoomPanel();
   });
   peer.on('disconnected', () => { if (!peer.destroyed) { try { peer.reconnect(); } catch (e) { /* 次の操作で開き直す */ } } });
   peer.on('connection', conn => {
-    const ent = { conn, name: '' };
+    const ent = { conn, name: '', lost: false };
     room.conns.push(ent);
     conn.on('data', d => onHostData(ent, d));
+    // 途切れてつなぎ直している間（最大5分）は、その人に「つなぎ直し中」の印を出す
+    conn.on('lost', () => { ent.lost = true; if (ent.name) presenceChanged(); });
+    conn.on('back', () => { ent.lost = false; if (ent.name) presenceChanged(); });
     conn.on('close', () => {
       room.conns = room.conns.filter(x => x !== ent);
       room.requests = room.requests.filter(r => r.ent !== ent);
-      renderJoinRequests(); renderRoomPanel(); roomBroadcast();
+      renderJoinRequests(); renderRoomPanel(); presenceChanged();
     });
   });
+}
+// 部屋の人がいまつながっているか：on（つながっている）・lost（つなぎ直し中）・off（いない）
+function presenceOf(name) {
+  if (name === roomMe()) return 'on';
+  const cs = room.conns.filter(c => c.name === name);
+  return !cs.length ? 'off' : cs.some(c => !c.lost) ? 'on' : 'lost';
+}
+function presenceChanged() {
+  if (game && game.room && !client.active && !document.getElementById('view-game').classList.contains('hidden')) renderGame();   // renderGame が全員に配る
+  else roomBroadcast();
 }
 function onHostData(ent, d) {
   if (!d || typeof d !== 'object') return;
@@ -1863,11 +1915,15 @@ function onHostData(ent, d) {
   } else if (d.t === 'reviews-written') {
     setReviewNote(String(d.puzzleId || ''), d.ok ? `評価を「${d.repoName}」に保存しました（${ent.name}が書き込み）` : `評価を問題集に保存できませんでした（${d.msg || ''}）。この端末には残っています`);
   } else if (d.t === 'move') {
-    if (!ent.name || !game || !game.room || game.finished || busy || roomPending()) return;
-    const by = game.turn;
-    if (isAI(by) || pName(by) !== ent.name) return;
     const text = String(d.text || '').trim().slice(0, 500);
-    if (text) hostMove(by, d.kind === 'answer' ? 'answer' : 'question', text);
+    // 受け取れないときは、書いた文を送り返す（参加者の入力欄に戻る）
+    const ng = why => { try { ent.conn.send({ t: 'move-ng', text, msg: `${why}書いた文は入力欄に戻しました。` }); } catch (e) { /* 切れた相手は close で外れる */ } };
+    if (!ent.name || !text) return;
+    if (!game || !game.room || game.finished) { ng('いまは対戦中ではないので、送れませんでした。'); return; }
+    if (busy || roomPending()) { ng('ほかの手を判定しているところだったので、送れませんでした。'); return; }
+    const by = game.turn;
+    if (isAI(by) || pName(by) !== ent.name) { ng('あなたの番ではなかったので、送れませんでした。'); return; }
+    hostMove(by, d.kind === 'answer' ? 'answer' : 'question', text);
   } else if (d.t === 'reply') {
     if (ent.name && game && game.room && game.judge === 'human' && ent.name === game.parent) applyParentReply(d);
   }
@@ -1878,7 +1934,9 @@ function replaceStaleConn(ent, name, device) {
   if (!g || !device || (g.devices || {})[device] !== name || !g.players.includes(name)) return;
   room.conns.filter(c => c !== ent && c.name === name).forEach(c => {
     room.conns = room.conns.filter(x => x !== c);
-    try { c.conn.close(); } catch (e) { /* すでに切れていれば無視 */ }
+    // 古い画面に、ほかの画面で入り直したと知らせてから閉じる（知らせを受けた画面は、自分からつなぎ直さない。2つの画面で取り合わないように）
+    try { c.conn.send({ t: 'replaced' }); } catch (e) { /* すでに切れていれば無視 */ }
+    setTimeout(() => { try { c.conn.close(); } catch (e) { /* すでに切れていれば無視 */ } }, 500);
   });
 }
 function acceptJoin(ent, name, device) {
@@ -1905,7 +1963,7 @@ function acceptJoin(ent, name, device) {
     if (!document.getElementById('view-game').classList.contains('hidden')) renderGame();
   }
   renderRoomPanel();
-  roomBroadcast();
+  presenceChanged();   // 入り直した人の「いません」の印を消す（全員にも配る）
 }
 function answerJoinRequest(req, ok) {
   room.requests = room.requests.filter(r => r !== req);
@@ -2090,6 +2148,7 @@ function publicState() {
     finished: game.finished, result: game.result, judge: game.judge, parent: game.parent || '',
     hintTexts: shownHints(), busy: busy ? statusLabel : '', error: lastError && !busy ? lastError.message : '',
     reveal: game.finished && answerData ? { puzzle: pz, answer: answerData } : null, survey: game.survey || {}, reviewNote: game.reviewNote || '',
+    presence: Object.fromEntries(surveyNames(game).map(n => [n, presenceOf(n)])),
   };
 }
 function roomBroadcast() {
@@ -2109,10 +2168,16 @@ async function hostMove(by, kind, text) {
     saveGame(); renderGame();
     return;
   }
-  const g = game;
-  setBusy(true, `審判が${pName(by)}の${kind === 'question' ? '質問' : '解答'}を判定しています…`);
+  const g = game, name = pName(by);
+  setBusy(true, `審判が${name}の${kind === 'question' ? '質問' : '解答'}を判定しています…`);
   try { await applyMove(by, kind, text); }
-  catch (e) { if (game === g) showError(e); }
+  catch (e) {
+    if (game === g) {
+      showError(e);
+      // 判定できなかった（混み合い・時間切れなど）：送ってきた人の入力欄に、書いた文を戻す
+      if (name !== roomMe()) roomSendTo(name, { t: 'move-ng', text, msg: '判定できませんでした。書いた文は入力欄に戻したので、もう一度送ってください。' });
+    }
+  }
   finally { setBusy(false); }
   if (game && !game.finished && isAI(game.turn)) runRival();
 }
@@ -2152,7 +2217,7 @@ function closeParentModal(v) {
 async function startRoomPuzzle(p) {
   const g = roomGroup();
   if (!g) return;
-  if (!room.peer || room.status !== '開いています') { alert('部屋がまだ開いていません。一覧の上の部屋の表示を確かめてください。'); return; }
+  if (!room.peer || room.status !== '開いています') { tell('部屋がまだ開いていません。一覧の上の部屋の表示を確かめてください。'); return; }
   const saved = loadGames()[p.id];
   if (saved && !saved.finished && saved.room) return startPuzzle(p);   // 対戦中の問題は続きから
   const present = presentNames();
@@ -2160,7 +2225,7 @@ async function startRoomPuzzle(p) {
     const parent = await chooseParent(present);
     if (!parent) return;
     const players = present.filter(n => n !== parent).map(name => ({ name, ai: false }));
-    if (!players.length) { alert('親のほかに、質問する人が1人以上必要です。'); return; }
+    if (!players.length) { tell('親のほかに、質問する人が1人以上必要です。'); return; }
     roomNewGame = { judge: 'human', parent, players };
   } else {
     if (!settings.key && !settings.groqKey) { openSettings(); return; }
@@ -2188,7 +2253,7 @@ async function shareRoomLink() {
     try { await navigator.share({ title: '本当にあった怖いスープ', text, url }); return; }
     catch (e) { if (e.name === 'AbortError') return; }
   }
-  alert(await copyText(`${text}\n${url}`) ? '参加用のリンクをコピーしました。LINE などで送ってください。' : 'コピーできませんでした。');
+  tell(await copyText(`${text}\n${url}`) ? '参加用のリンクをコピーしました。LINE などで送ってください。' : 'コピーできませんでした。');
 }
 function renderRoomPanel() {
   const panel = document.getElementById('room-panel');
@@ -2225,17 +2290,26 @@ function renderRoomPanel() {
 
 // ---- 親の操作（親の端末に出す。親がホスト自身なら直接、参加者なら返事をホストへ送る） ----
 let parentAnsOpen = false;
+// 回答待ちの質問ごとの書きかけ（「その他」の文・「発見」の選択）。描き直しても消えないように持っておく
+const parentDraft = { key: '', other: '', disc: '' };
+let parentPending = false;   // 入力中で描き直しを待っている
 function renderParentPanel() {
   const panel = document.getElementById('parent-panel');
   const amParent = !!(game && game.room && game.judge === 'human' && !game.finished && game.parent && game.parent === myName());
+  const m = amParent ? game.moves[game.moves.length - 1] : null;
+  const key = m && m.pending ? `${game.puzzleId}/${game.moves.length}/${m.text}` : '';
+  // 「その他」に入力中・「発見」を選んでいる間は、人の出入りなどで描き直さない。入力を離れたら描き直す
+  const a = document.activeElement;
+  if (amParent && key && key === parentDraft.key && a && panel.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) { parentPending = true; return; }
+  parentPending = false;
   panel.classList.toggle('hidden', !amParent);
   document.querySelector('#game .composer').classList.toggle('hidden', amParent);
   if (!amParent) return;
+  if (key !== parentDraft.key) { parentDraft.key = key; parentDraft.other = ''; parentDraft.disc = ''; }
   const ans = client.active ? client.ans : answerData;
   const send = d => client.active ? client.conn && client.conn.send({ t: 'reply', ...d }) : applyParentReply(d);
   panel.textContent = '';
   panel.appendChild(el('div', 'turn-now', 'あなたは親（出題者）です。答えはあなたにだけ見えています。'));
-  const m = game.moves[game.moves.length - 1];
   if (m && m.pending) {
     panel.appendChild(el('p', 'pending-q', `${pName(m.by)}の${m.kind === 'question' ? '質問' : '解答'}：${m.text}`));
     const labels = el('div', 'labels');
@@ -2246,9 +2320,13 @@ function renderParentPanel() {
       const disc = el('select');
       disc.appendChild(new Option('重要な事実の発見：なし', ''));
       ((ans && ans.discoveries) || []).filter(x => game.found[x.id] === undefined).forEach(x => disc.appendChild(new Option(`発見（＋1）：${x.fact}`, x.id)));
+      if ([...disc.options].some(o => o.value === parentDraft.disc)) disc.value = parentDraft.disc;
+      disc.onchange = () => { parentDraft.disc = disc.value; };
       REPLY_LABELS.forEach(t => { const b = el('button', t === 'はい' || t === 'いいえ' ? 'primary' : '', t); b.onclick = () => send({ label: t, discovery: disc.value }); labels.appendChild(b); });
       panel.appendChild(labels);
       const other = el('input'); other.placeholder = 'その他（自由に入力して送る）';
+      other.value = parentDraft.other;
+      other.oninput = () => { parentDraft.other = other.value; };
       const ob = el('button', '', 'その他で答える');
       ob.onclick = () => { if (other.value.trim()) send({ label: 'その他', text: other.value.trim(), discovery: disc.value }); };
       panel.append(other, ob, disc);
@@ -2278,32 +2356,64 @@ function deviceId() {
   if (!id) { id = Array.from(crypto.getRandomValues(new Uint8Array(12)), x => x.toString(16).padStart(2, '0')).join(''); save('device-id', id); }
   return id;
 }
-const client = { active: false, peer: null, conn: null, code: '', name: '', welcome: null, state: null, ans: null, revealed: '', timer: null };
+// live：いまのつながりでホストに迎えられた・down：切れていて、つなぎ直しを待っている・stop：自分からはつなぎ直さない理由（replaced：ほかの画面で入り直した／declined：断られた）
+// sent：送って、まだ履歴に載っていない質問（届かなかったときに入力欄へ戻す）
+const client = { active: false, peer: null, conn: null, code: '', name: '', welcome: null, state: null, ans: null, revealed: '', timer: null, live: false, down: false, stop: '', retryT: 0, sent: null };
+const RETRY_MS = 15000;   // 切れてから、自動でつなぎ直すまで
+// 対戦・結果の画面を見ている間は、切れても画面はそのままにして、上に知らせを出す
+function clientOnGame() {
+  return !!client.name && ['view-game', 'view-reveal'].some(id => !document.getElementById(id).classList.contains('hidden'));
+}
+function netBanner(text, withRetry) {
+  let b = document.getElementById('net-banner');
+  if (!text) { if (b) b.remove(); return; }
+  if (!b) { b = el('div', 'net-banner'); b.id = 'net-banner'; b.setAttribute('role', 'status'); document.body.appendChild(b); }
+  b.textContent = '';
+  b.appendChild(el('span', '', text));
+  if (withRetry) { const r = el('button', '', 'もう一度つなぐ'); r.onclick = () => startClient(client.code); b.appendChild(r); }
+}
+// ホストとつながらない・切れた：知らせを出して、少し待ってから自動でつなぎ直す
+function clientDown(stage, detail) {
+  client.live = false; client.down = true; client.conn = null;
+  clearTimeout(client.timer);
+  // 送ったのに履歴に載っていない質問は、入力欄に戻す（届いていたら、つながったあとの履歴で消える）
+  const input = document.getElementById('input');
+  if (client.sent && !input.value.trim()) input.value = client.sent.text;
+  if (clientOnGame()) netBanner('ホストとつながっていません。自動でつなぎ直します。', true);
+  else renderJoin(stage, detail);
+  clearTimeout(client.retryT);
+  if (!client.stop) client.retryT = setTimeout(() => { if (client.down && !client.stop) startClient(client.code); }, RETRY_MS);
+}
 async function startClient(code) {
   client.active = true; client.code = code;
+  client.live = false; client.down = false; client.stop = '';
+  clearTimeout(client.retryT);
   document.getElementById('btn-settings').classList.add('hidden');
-  show('join');
-  renderJoin('connecting');
-  try { await loadPeer(); } catch (e) { renderJoin('error', e.message); return; }
+  if (clientOnGame()) netBanner('ホストにつなぎ直しています…', false);
+  else { show('join'); renderJoin('connecting'); }
+  try { await loadPeer(); } catch (e) { clientDown('error', e.message); return; }
+  client.conn = null;   // 前のつながりが閉じた知らせで、切れたことにしない
   if (client.peer) { try { client.peer.destroy(); } catch (e) { /* 作り直す */ } }
-  const peer = new NetPeer();
+  const peer = new NetPeer({ wait: PEER_WAIT });
   client.peer = peer;
   clearTimeout(client.timer);
-  client.timer = setTimeout(() => { if (!client.welcome) renderJoin('nohost'); }, 15000);
+  client.timer = setTimeout(() => { if (client.peer === peer && !client.live) clientDown('nohost'); }, 15000);
   peer.on('open', () => {
+    if (client.peer !== peer) return;
     const conn = peer.connect(roomPeerId(code), { reliable: true });
     client.conn = conn;
     conn.on('open', () => conn.send({ t: 'hello' }));
-    conn.on('data', onClientData);
-    conn.on('close', () => renderJoin('lost'));
+    conn.on('data', d => { if (client.conn === conn) onClientData(d); });
+    conn.on('close', () => { if (client.conn === conn) clientDown('lost'); });
   });
-  peer.on('error', e => renderJoin(e.type === 'peer-unavailable' ? 'nohost' : 'error', e.type));
+  peer.on('error', e => { if (client.peer === peer && !client.down) clientDown(e.type === 'peer-unavailable' ? 'nohost' : 'error', e.type); });
 }
 function onClientData(d) {
   if (!d || typeof d !== 'object') return;
   if (d.t === 'welcome') {
-    client.welcome = d;
+    client.welcome = d; client.live = true;
     clearTimeout(client.timer);
+    netBanner(''); composerNote('');
     // つなぎ直しのときは同じ名前で自動的に入り直す。前の接続がホストに残っていて taken に入っていても送る
     // （同じ端末ならホストが入れ替える。別の端末なら断られて名前選びに戻る）
     const prev = client.name || load(`room-name-${client.code}`, '');
@@ -2312,15 +2422,33 @@ function onClientData(d) {
   } else if (d.t === 'join-wait') {
     renderJoin('wait', d.name);
   } else if (d.t === 'join-ng') {
-    if (d.declined) { client.name = ''; renderJoin('declined'); return; }
-    alert(d.msg); renderJoin('pick');
+    if (d.declined) { client.name = ''; client.stop = 'declined'; renderJoin('declined'); return; }
+    renderJoin('pick', d.msg);
   } else if (d.t === 'joined') {
-    client.name = d.name; save(`room-name-${client.code}`, d.name);
+    client.name = d.name; client.stop = ''; save(`room-name-${client.code}`, d.name);
     renderJoin('lobby');
+  } else if (d.t === 'replaced') {
+    // 同じ人が、ほかのタブ（画面）から入り直した。こちらからはつなぎ直さない（2つの画面で取り合わないように）
+    client.stop = 'replaced'; client.live = false; client.conn = null;
+    clearTimeout(client.retryT); clearTimeout(client.timer); netBanner('');
+    renderJoin('replaced');
   } else if (d.t === 'state') {
     client.state = d.s;
     if (d.ans) client.ans = d.ans;
+    // 送った質問が履歴に載ったら、戻す用の控えを捨てる（切れたときに戻した文がまだ入力欄にあれば消す）
+    const sent = client.sent;
+    if (sent && !d.s.lobby && Array.isArray(d.s.moves) && d.s.moves.slice(sent.n).some(m => m.text === sent.text)) {
+      client.sent = null;
+      const input = document.getElementById('input');
+      if (input.value.trim() === sent.text) input.value = '';
+    }
     renderClient();
+  } else if (d.t === 'move-ng') {
+    // ホストが受け取れなかった・判定できなかった：書いた文を入力欄に戻す
+    const input = document.getElementById('input'), text = String(d.text || '');
+    if (text && !input.value.trim()) input.value = text;
+    client.sent = null;
+    composerNote(String(d.msg || '送れませんでした。書いた文は入力欄に戻しました。'));
   } else if (d.t === 'write-reviews') {
     const token = tokenFor(d.repo);
     if (!token) { client.conn.send({ t: 'reviews-written', puzzleId: d.puzzleId, ok: false, msg: '書き込みの権限がありません' }); return; }
@@ -2336,8 +2464,16 @@ function onClientData(d) {
     game.reviewNote = String(d.reviewNote || '');
     renderSurvey();
   } else if (d.t === 'confirm-answer') {
-    if (confirm(`「${d.text}」は真相をまとめて当てにいく形なので、解答として扱います。\n解答として判定しますか？（外れると−1）\n\n「キャンセル」で書き直せます。`)) client.conn.send({ t: 'move', kind: 'answer', text: d.text });
-    else document.getElementById('input').value = d.text;
+    // 書いた文を入力欄に戻したまま、解答として判定するか、書き直すかを選んでもらう
+    const input = document.getElementById('input'), text = String(d.text || '');
+    if (!input.value.trim()) input.value = text;
+    client.sent = null;
+    askAsAnswer(text).then(ok => {
+      if (!ok || !client.conn || !game || game.finished) return;
+      client.conn.send({ t: 'move', kind: 'answer', text });
+      client.sent = { text, n: game.moves.length };
+      if (input.value.trim() === text) input.value = '';
+    });
   }
 }
 function clientGame(s) {
@@ -2345,6 +2481,7 @@ function clientGame(s) {
     puzzleId: s.puzzle.id, puzzle: s.puzzle, players: s.players, moves: s.moves, found: s.found || {}, scores: s.scores,
     turn: s.turn, finished: s.finished, result: s.result, hints: (s.hintTexts || []).length, remoteHints: s.hintTexts || [],
     room: true, judge: s.judge, parent: s.parent, remoteBusy: s.busy, remoteError: s.error, survey: s.survey || {}, reviewNote: s.reviewNote || '',
+    presence: s.presence || {},
   };
 }
 function renderClient(forceLobby) {
@@ -2374,20 +2511,22 @@ function renderClient(forceLobby) {
   const fresh = !game || game.puzzleId !== s.puzzle.id;
   game = clientGame(s);
   answerData = null;
-  if (fresh) { parentAnsOpen = false; document.getElementById('input').value = ''; }
+  if (fresh) { parentAnsOpen = false; document.getElementById('input').value = ''; client.sent = null; if (asAnswerDone) asAnswerDone(false); composerNote(''); }
   show('game');
   document.getElementById('title').textContent = s.puzzle.title;
   document.getElementById('q-body').textContent = s.puzzle.question_text;
   renderGame();
 }
 function clientMove(kind) {
-  if (!game || game.finished || !client.conn) return;
+  if (!game || game.finished) return;
+  if (!client.conn || client.down) { composerNote('ホストとつながっていないので、送れません。つながったら、もう一度送ってください。'); return; }
   if (pName(game.turn) !== client.name || roomPending() || game.remoteBusy) return;
   const input = document.getElementById('input');
   const text = input.value.trim();
   if (!text) return;
   client.conn.send({ t: 'move', kind, text });
-  input.value = '';
+  client.sent = { text, n: game.moves.length };
+  input.value = ''; composerNote(''); logToBottom = true;
 }
 function renderJoin(stage, detail) {
   if (stage !== 'lobby' || !game) show('join');
@@ -2398,30 +2537,36 @@ function renderJoin(stage, detail) {
   const w = client.welcome;
   v.appendChild(el('h2', '', w ? `「${w.group}」の部屋（${client.code}）` : `部屋 ${client.code}`));
   const retry = () => { const b = el('button', 'primary', 'もう一度つなぐ'); b.onclick = () => startClient(client.code); return b; };
+  const auto = () => { if (!client.stop) v.appendChild(el('p', 'note', `${RETRY_MS / 1000}秒ほどで、自動でつなぎ直します。`)); };
   if (stage === 'connecting') v.appendChild(el('p', 'note', 'ホストにつないでいます…'));
-  else if (stage === 'nohost') { v.appendChild(el('p', '', '部屋が見つかりません。ホストの端末でアプリが開いていて、部屋が「開いています」になっているか確かめてください。')); v.appendChild(retry()); }
-  else if (stage === 'lost') { v.appendChild(el('p', '', 'ホストとの接続が切れました。')); v.appendChild(retry()); }
-  else if (stage === 'error') { v.appendChild(el('p', 'error', `つなげませんでした（${detail}）。`)); v.appendChild(retry()); }
-  else if (stage === 'pick') {
+  else if (stage === 'nohost') { v.appendChild(el('p', '', '部屋が見つかりません。ホストの端末でアプリが開いていて、部屋が「開いています」になっているか確かめてください。')); auto(); v.appendChild(retry()); }
+  else if (stage === 'lost') { v.appendChild(el('p', '', 'ホストとの接続が切れました。')); auto(); v.appendChild(retry()); }
+  else if (stage === 'error') { v.appendChild(el('p', 'error', `つなげませんでした（${detail}）。`)); auto(); v.appendChild(retry()); }
+  else if (stage === 'replaced') {
+    v.appendChild(el('p', '', 'ほかのタブ（画面）から、同じ名前でこの部屋に入り直しました。こちらの画面では、つなぎ直しません。'));
+    const b = el('button', '', 'こちらの画面でつなぐ'); b.onclick = () => startClient(client.code);
+    v.appendChild(b);
+  } else if (stage === 'pick') {
+    if (detail) v.appendChild(el('p', 'error', detail));
     v.appendChild(el('p', '', 'あなたはどなたですか？'));
     const box = el('div', 'members');
     w.members.forEach(n => {
       const b = el('button', '', n);
       b.disabled = w.taken.includes(n);
-      b.onclick = () => client.conn.send({ t: 'join', name: n, device: deviceId(), canWrite: writableRepos() });
+      b.onclick = () => client.conn && client.conn.send({ t: 'join', name: n, device: deviceId(), canWrite: writableRepos() });
       box.appendChild(b);
     });
     v.appendChild(box);
     v.appendChild(el('p', 'note', '一覧にいない人は、名前を入れて参加してください（メンバーに追加されます）。'));
     const inp = el('input'); inp.placeholder = '例: じろう'; inp.maxLength = 20;
     const go = el('button', 'primary', 'この名前で参加');
-    go.onclick = () => { if (inp.value.trim()) client.conn.send({ t: 'join', name: inp.value.trim(), device: deviceId(), canWrite: writableRepos() }); };
+    go.onclick = () => { if (inp.value.trim() && client.conn) client.conn.send({ t: 'join', name: inp.value.trim(), device: deviceId(), canWrite: writableRepos() }); };
     v.append(inp, go);
   } else if (stage === 'wait') {
     v.appendChild(el('p', '', `「${detail}」として参加を申し込みました。ホストが許可するのを待っています…`));
   } else if (stage === 'declined') {
     v.appendChild(el('p', '', 'ホストが参加を断りました。'));
-    const again = el('button', '', '名前を選び直す'); again.onclick = () => renderJoin('pick');
+    const again = el('button', '', '名前を選び直す'); again.onclick = () => client.conn ? renderJoin('pick') : startClient(client.code);
     v.appendChild(again);
   } else if (stage === 'lobby') {
     v.appendChild(el('p', '', `${client.name}として参加しています。ホストが問題を選ぶのを待っています。`));
@@ -2445,14 +2590,76 @@ function el(tag, cls, text) {
 }
 function ptsLabel(p) { return p > 0 ? `+${p}` : p < 0 ? `${p}` : '±0'; }
 
+// 画面の中に出す確かめ・知らせ。confirm・alert の箱は、AI が動かすブラウザでは勝手に閉じられて、ボタンが効かないように見えるため使わない。
+// ask は［やめる］か［yes］を押すまで待ち、yes なら true。新しく出すと、前に出ていたものは「やめる」で閉じる
+let askDone = null;
+function ask(text, yes, no = 'やめる') {
+  if (askDone) askDone(false);
+  const ov = el('div', 'overlay ask'), m = el('div', 'modal');
+  m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
+  m.appendChild(el('p', 'ask-text', text));
+  const row = el('div', 'row');
+  const nb = no ? el('button', '', no) : null, yb = el('button', 'primary', yes);
+  if (nb) row.appendChild(nb);
+  row.appendChild(yb);
+  m.appendChild(row); ov.appendChild(m); document.body.appendChild(ov);
+  return new Promise(res => {
+    const done = v => { if (askDone !== done) return; askDone = null; ov.remove(); res(v); };
+    askDone = done;
+    yb.onclick = () => done(true);
+    if (nb) nb.onclick = () => done(false);
+  });
+}
+function tell(text) { return ask(text, 'OK', ''); }
+// 入力欄の上の知らせ（空なら消す）
+function composerNote(text) {
+  if (asAnswerDone) return;   // 2択を出している間は、上書きしない
+  const box = document.getElementById('composer-note');
+  box.textContent = '';
+  box.classList.toggle('hidden', !text);
+  if (text) box.appendChild(el('p', 'error', text));
+}
+// 質問が真相をまとめて当てにいく形のとき、解答として判定するか書き直すかを、入力欄の上で選んでもらう。判定するなら true
+let asAnswerDone = null;
+function askAsAnswer(text) {
+  if (asAnswerDone) asAnswerDone(false);
+  const box = document.getElementById('composer-note');
+  box.textContent = '';
+  box.appendChild(el('p', '', `「${text}」は真相をまとめて当てにいく形なので、解答として扱います。解答として判定しますか？（外れると−1）`));
+  const row = el('div', 'row');
+  const re = el('button', '', '書き直す'), ok = el('button', 'primary', '解答として判定する');
+  row.append(re, ok);
+  box.appendChild(row);
+  box.classList.remove('hidden');
+  return new Promise(res => {
+    const done = v => { if (asAnswerDone !== done) return; asAnswerDone = null; box.textContent = ''; box.classList.add('hidden'); res(v); };
+    asAnswerDone = done;
+    ok.onclick = () => done(true);
+    re.onclick = () => done(false);
+  });
+}
+
+// 部屋の人の印。ホストは自分で数え、参加者はホストから届いた分を使う
+function presenceMark(name) {
+  if (!game || !game.room || name === myName()) return '';
+  const st = client.active ? (game.presence || {})[name] : presenceOf(name);
+  return st === 'lost' ? 'つなぎ直し中' : st === 'off' ? 'いません' : '';
+}
+let logToBottom = false, logBelow = false, logSeen = null;   // 履歴：次はいちばん下へ・［新しい返答 ↓］を出す・前に描いた手の数
 function renderGame() {
   const sl = document.getElementById('score-list');
   sl.textContent = '';
-  game.players.forEach((p, i) => sl.appendChild(el('span', `p ${pCls(i)}${i === game.turn && !game.finished ? ' now' : ''}`, `${p.name} ${game.scores[i]}`)));
+  game.players.forEach((p, i) => {
+    const sp = el('span', `p ${pCls(i)}${i === game.turn && !game.finished ? ' now' : ''}`, `${p.name} ${game.scores[i]}`);
+    const mk = p.ai ? '' : presenceMark(p.name);
+    if (mk) sp.appendChild(el('small', 'presence', `（${mk}）`));
+    sl.appendChild(sp);
+  });
   const pend = roomPending();
+  const away = n => { const mk = presenceMark(n); return mk ? `（${mk}）` : ''; };
   document.getElementById('turn-now').textContent = game.finished ? '' :
-    pend ? `親（${game.parent}）の回答を待っています` :
-    game.room && myName() && pName(game.turn) === myName() ? `あなた（${myName()}）の番です` : `${pName(game.turn)}の番です`;
+    pend ? `親（${game.parent}）の回答を待っています${away(game.parent)}` :
+    game.room && myName() && pName(game.turn) === myName() ? `あなた（${myName()}）の番です` : `${pName(game.turn)}の番です${isAI(game.turn) ? '' : away(pName(game.turn))}`;
   renderHints();
   document.getElementById('btn-undo').classList.toggle('hidden', game.finished || client.active || !game.moves.some(m => !game.players[m.by].ai));
   document.getElementById('btn-giveup').classList.toggle('hidden', client.active);
@@ -2462,6 +2669,14 @@ function renderGame() {
   if (!game.finished) skip.textContent = `${pName(game.turn)}の番を飛ばす`;
   document.getElementById('s-turns').textContent = game.moves.length + (game.finished ? 0 : 1);
   const h = document.getElementById('history');
+  // 読み返している間（いちばん下を見ていない間）は、描き直しても位置を変えない。新しい返答が来たら［新しい返答 ↓］を出す
+  const seen = { id: game.puzzleId, n: game.moves.length, r: game.moves.filter(m => !m.pending).length };
+  const first = !logSeen || logSeen.id !== seen.id;
+  const atBottom = first || logToBottom || h.scrollHeight - h.scrollTop - h.clientHeight < 40;
+  const grew = !first && (seen.n > logSeen.n || seen.r > logSeen.r);
+  const top = h.scrollTop;
+  if (atBottom) logBelow = false; else if (grew) logBelow = true;
+  logSeen = seen; logToBottom = false;
   h.textContent = '';
   if (!game.moves.length) h.appendChild(el('p', 'system', `${pName(0)}の手番から始まります。`));
   game.moves.forEach((m, i) => {
@@ -2492,7 +2707,12 @@ function renderGame() {
     h.appendChild(st);
     updateStatusTime();
   }
-  h.scrollTop = h.scrollHeight;
+  if (logBelow) {
+    const nb = el('button', 'log-below', '新しい返答 ↓');
+    nb.onclick = () => { logBelow = false; nb.remove(); h.scrollTop = h.scrollHeight; };
+    h.appendChild(nb);
+  }
+  h.scrollTop = atBottom ? h.scrollHeight : top;
   const myTurn = !isAI(game.turn) && !game.finished && !pend && !game.remoteBusy && (!game.room || pName(game.turn) === myName());
   ['btn-ask', 'btn-answer'].forEach(id => document.getElementById(id).disabled = !myTurn || busy);
   // 部屋のホストは誰の番でも降参（終了して答え合わせ）できる。抜けた人の番や親の回答待ちで止まっても抜けられるように
@@ -2779,12 +2999,12 @@ async function sharePuzzle(id) {
     try { await navigator.share({ title: '本当にあった怖いスープ', text, url }); return; }
     catch (e) { if (e.name === 'AbortError') return; }
   }
-  alert(await copyText(url) ? '問題の共有リンクをコピーしました。' : 'コピーできませんでした。');
+  tell(await copyText(url) ? '問題の共有リンクをコピーしました。' : 'コピーできませんでした。');
 }
 async function openSharedPuzzle(code) {
   history.replaceState(null, '', location.pathname);
   const pkg = normalizePuzzle(await decodeJson(code));
-  if (!confirm(`問題「${pkg.pub.title}」を追加しますか？\n（答えは答え合わせまで表示されません）`)) return false;
+  if (!await ask(`問題「${pkg.pub.title}」を追加しますか？\n（答えは答え合わせまで表示されません）`, '追加する')) return false;
   await addCustomPuzzles([pkg]);
   const p = puzzles.find(x => x.id === pkg.pub.id);
   if (judgeMode === 'human') openHost(p); else startPuzzle(p);
@@ -2828,7 +3048,7 @@ async function exportLink() {
   exportMsg(await copyText(url) ? '共有リンクをコピーしました（開いた人には答えが見えます）' : 'コピーできませんでした');
 }
 async function openSharedResult(code) {
-  if (!confirm('共有された対戦結果を開きます。この問題の答えが表示されます。表示しますか？')) {
+  if (!await ask('共有された対戦結果を開きます。この問題の答えが表示されます。表示しますか？', '表示する')) {
     history.replaceState(null, '', location.pathname);
     return false;
   }
@@ -2995,7 +3215,7 @@ function renderList() {
         del.onclick = async e => {
           e.stopPropagation();
           const where = p.collection ? `「${p.collection}」の問題集から消えます` : inRepo ? 'データリポジトリからも消えます' : 'この端末から消えます';
-          if (!confirm(`「${p.title}」を削除しますか？\n（${where}）`)) return;
+          if (!await ask(`「${p.title}」を削除しますか？\n（${where}）`, '削除する')) return;
           try { await removeCustomPuzzle(p.id); } catch (err) { alert('削除できませんでした：' + err.message); }
           renderList();
         };
@@ -3054,9 +3274,10 @@ async function openHost(p) {
   row.appendChild(back);
   page.appendChild(row);
 
-  btn.onclick = () => {
+  btn.onclick = async () => {
     if (box.classList.contains('hidden')) {
-      if (!confirm('答えを表示します。出題者だけが見てください。')) return;
+      if (!await ask('答えを表示します。出題者だけが見てください。', '答えを見る')) return;
+      if (!box.classList.contains('hidden')) return;
       box.classList.remove('hidden'); ex.classList.remove('hidden'); btn.textContent = '答えを隠す';
     } else {
       box.classList.add('hidden'); ex.classList.add('hidden'); btn.textContent = '出題者用：答えを見る';
@@ -3293,7 +3514,7 @@ function editTarget(ent) {
   return null;
 }
 async function openEditPuzzle(id) {
-  if (!confirm('編集画面では答え（真相・正解条件）が見えます。開きますか？')) return;
+  if (!await ask('編集画面では答え（真相・正解条件）が見えます。開きますか？', '開く')) return;
   const t = editTarget(pkgIndex[id]);
   editingSha = null;
   if (t) {
@@ -3329,6 +3550,7 @@ async function saveEditedPuzzle(text) {
 }
 
 function show(name) {
+  if (name !== 'game' && asAnswerDone) asAnswerDone(false);   // 2択を出したまま画面を離れたら、書き直すことにする（判定を待ったままにしない）
   ['list', 'game', 'reveal', 'join'].forEach(n => document.getElementById(`view-${n}`).classList.toggle('hidden', n !== name));
   document.getElementById('btn-back').classList.toggle('hidden', name === 'list' || client.active);
   if (name === 'list') document.getElementById('title').textContent = '本当にあった怖いスープ';
@@ -3437,7 +3659,7 @@ document.getElementById('edit-puzzle-ok').onclick = async () => {
     const title = await saveEditedPuzzle(document.getElementById('edit-puzzle-text').value);
     document.getElementById('edit-puzzle').classList.add('hidden');
     renderList();
-    alert(`「${title}」を保存しました。`);
+    tell(`「${title}」を保存しました。`);
   } catch (e) {
     err.textContent = e instanceof SyntaxError ? '問題データ（JSON）の形が崩れています。括弧や「"」、「,」を確認してください。' : e.message;
   } finally { btn.disabled = false; }
@@ -3456,7 +3678,7 @@ document.getElementById('add-puzzle-ok').onclick = async () => {
     const msg = await addCustomPuzzles(pkgs, collections.find(c => c.repo === destRepo && c.writable));
     document.getElementById('add-puzzle').classList.add('hidden');
     renderList();
-    alert(msg.startsWith('新しい問題は') ? msg : `${pkgs.map(p => `「${p.pub.title}」`).join('')}を追加しました。\n${msg}`);
+    tell(msg.startsWith('新しい問題は') ? msg : `${pkgs.map(p => `「${p.pub.title}」`).join('')}を追加しました。\n${msg}`);
   } catch (e) {
     document.getElementById('add-puzzle-error').textContent = e.message;
   } finally { btn.disabled = false; }
@@ -3471,8 +3693,8 @@ function renderCollections() {
     const row = el('div', 'coll');
     row.appendChild(el('span', '', `${c.name}（${(repoCache[c.repo] || []).length}問・${c.writable ? '追加できる' : '遊ぶだけ'}）`));
     const del = el('button', '', '外す');
-    del.onclick = () => {
-      if (!confirm(`「${c.name}」の問題集を外しますか？`)) return;
+    del.onclick = async () => {
+      if (!await ask(`「${c.name}」の問題集を外しますか？`, '外す')) return;
       removeCollection(c.repo); renderCollections(); renderList();
     };
     row.appendChild(del);
@@ -3524,13 +3746,14 @@ document.getElementById('lib-save').onclick = async () => {
     renderList();
     err.textContent = '';
     const doneMsg = `データリポジトリ ${repo} を設定しました（${repoCache[repo].length}問）。` + note;
-    if (libQuiet) libQuiet = doneMsg; else alert(doneMsg);   // ほかの端末から受け取ったときは、箱を出さない（AI のブラウザが止まる）
+    if (libQuiet) libQuiet = doneMsg; else tell(doneMsg);   // ほかの端末から受け取ったときは、箱を出さない（AI のブラウザが止まる）
   } catch (e) {
     err.textContent = e.message;
   } finally { btn.disabled = false; }
 };
-document.getElementById('lib-clear').onclick = () => {
-  if (!myRepo.repo || !confirm('データリポジトリの設定を外しますか？\n（リポジトリの問題は消えません。この端末の一覧から見えなくなります）')) return;
+document.getElementById('lib-clear').onclick = async () => {
+  if (!myRepo.repo || !await ask('データリポジトリの設定を外しますか？\n（リポジトリの問題は消えません。この端末の一覧から見えなくなります）', '外す')) return;
+  if (!myRepo.repo) return;
   delete repoCache[myRepo.repo]; saveRepoCache();
   myRepo.repo = ''; myRepo.pat = '';
   save('data-repo', ''); save('github-pat', '');
@@ -3567,7 +3790,7 @@ document.getElementById('inv-make').onclick = async () => {
       try { await navigator.share({ title: '本当にあった怖いスープ', text: `「${name}」の問題集への招待` + (rw ? '（問題を追加できます）' : ''), url }); return; }
       catch (e) { if (e.name === 'AbortError') return; }
     }
-    alert(await copyText(url) ? '招待リンクをコピーしました。友達に送ってください。' : 'コピーできませんでした。');
+    tell(await copyText(url) ? '招待リンクをコピーしました。友達に送ってください。' : 'コピーできませんでした。');
   } catch (e) {
     err.textContent = '招待リンクを作れませんでした：' + e.message;
   } finally { btn.disabled = false; }
@@ -3577,8 +3800,8 @@ document.getElementById('lib-import').onclick = () => document.getElementById('l
 document.getElementById('lib-file').onchange = async e => {
   const file = e.target.files[0]; e.target.value = '';
   if (!file) return;
-  try { alert(await importPuzzlesFile(file)); renderList(); renderCollections(); }
-  catch (err) { alert('読み込めませんでした：' + err.message); }
+  try { tell(await importPuzzlesFile(file)); renderList(); renderCollections(); }
+  catch (err) { tell('読み込めませんでした：' + err.message); }
 };
 document.getElementById('btn-back').onclick = showList;
 document.getElementById('parent-cancel').onclick = () => closeParentModal(null);
@@ -3592,6 +3815,19 @@ document.getElementById('btn-undo').onclick = undoMove;
 document.getElementById('btn-skip').onclick = skipTurn;
 document.getElementById('btn-hint').onclick = openHint;
 document.getElementById('btn-share-progress').onclick = shareProgress;
+// 親が「その他」などから離れたら、待っていた描き直しをする
+document.getElementById('parent-panel').addEventListener('focusout', () => setTimeout(() => {
+  if (parentPending && !document.getElementById('parent-panel').contains(document.activeElement)) renderParentPanel();
+}, 200));
+// 読み返している間に「新しい返答 ↓」を出していて、自分でいちばん下まで来たら消す
+document.getElementById('history').addEventListener('scroll', () => {
+  const h = document.getElementById('history');
+  if (logBelow && h.scrollHeight - h.scrollTop - h.clientHeight < 40) { logBelow = false; const b = h.querySelector('.log-below'); if (b) b.remove(); }
+});
+// 参加者：画面に戻ったとき、ホストと切れていたら、待たずにつなぎ直す
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && client.active && client.down && !client.stop) startClient(client.code);
+});
 document.getElementById('group-select').onchange = e => {
   if (e.target.value === '__new') { e.target.value = currentGroup().id; openGroup(null); return; }
   save('group', e.target.value); renderList();
@@ -3606,10 +3842,11 @@ document.getElementById('g-save').onclick = () => {
   }
   catch (e) { document.getElementById('g-error').textContent = e.message; }
 };
-document.getElementById('g-delete').onclick = () => {
+document.getElementById('g-delete').onclick = async () => {
   const g = loadGroups().find(x => x.id === editingGroupId);
   if (!g || isBuiltinGroup(g.id)) return;
-  if (!confirm(`「${g.name}」を削除しますか？\n（このグループの進み具合も消えます）`)) return;
+  if (!await ask(`「${g.name}」を削除しますか？\n（このグループの進み具合も消えます）`, '削除する')) return;
+  if (editingGroupId !== g.id || !loadGroups().some(x => x.id === g.id)) return;
   save('groups', loadGroups().filter(x => x.id !== g.id));
   try { localStorage.removeItem(LS + gamesKey(g.id)); } catch (e) { /* 消せなくても動作に影響しない */ }
   save('group', 'solo');

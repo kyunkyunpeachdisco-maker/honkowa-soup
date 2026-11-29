@@ -11,6 +11,7 @@
  *   - 参加者：まず PeerJS で直接つなぐ。5秒でつながらない・相手が見つからないときは、中継役を通す
  *   - 中継役が設定されていない・動いていないときは、ふつうの PeerJS と同じに動く
  *   - conn.via が 'direct'（直接）か 'relay'（中継）かを表す
+ *   - new NetPeer(id, { wait: ミリ秒 }) で、途切れてから「切れた」にするまでの時間を変えられる（ホストと参加者で同じ数に。既定は60秒）
  *   - 途切れても60秒は「切れた」にしない：元の回線が戻るのを待ちながら、つなぎ直す（直接→中継）。続きの番号を付けて送り、抜けた分は送り直す
  *     その間、conn.lost が true になり、conn の 'lost'・'back' が起き、参加者の画面の上に「ホストとつなぎ直しています…」を出す。相手がわざと閉じたときは、すぐ 'close'
  */
@@ -215,6 +216,12 @@
   // ページを閉じる・移るとき：すぐ切れたと分かるように、知らせてから閉じる
   const alive = new Set();
   const sayBye = () => alive.forEach(p => p._all.forEach(nc => nc._bye()));
+  // 画面に戻ったとき・回線が戻ったとき：黙って切れている回線を、すぐ確かめる。
+  // スマホは、ほかのアプリへ行っている間に回線を止める。次の確かめの番（PING_MS × 3）を待つと、切れたと気づくのに1分以上かかる
+  const probes = new Set(), PROBE_MS = 4000;
+  const wake = () => { [...probes].forEach(f => f()); alive.forEach(p => p._wake()); };
+  if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
+  if (window.addEventListener) window.addEventListener('online', wake);
   if (window.addEventListener) { window.addEventListener('pagehide', sayBye); window.addEventListener('pageshow', e => { if (e.persisted) alive.forEach(p => [...p._all].forEach(nc => nc._end())); }); }
 
   // ---- NetPeer（PeerJS の Peer と同じ形） ----
@@ -222,7 +229,9 @@
     constructor(id, opts) {
       super();
       if (id && typeof id === 'object') { opts = id; id = undefined; }
-      this._wantId = id || null; this._opts = opts || {};
+      this._wantId = id || null; this._opts = Object.assign({}, opts);
+      // wait：途切れてから、切れたことにするまでの時間（ミリ秒）。ホストと参加者で、同じ数を渡す。渡さなければ60秒
+      this._wait = Math.min(600000, Math.max(0, +this._opts.wait || 0)); delete this._opts.wait;
       this.destroyed = false; this.open = false; this._id = id || null;
       this._p = null; this._pOpen = false; this._pFailed = false; this._pIdTaken = false;
       this._relayOk = false; this._relayRejected = false; this._ws = null; this._wsTry = 0; this._queue = [];
@@ -326,7 +335,7 @@
       }, wait);
     }
 
-    _track(nc) { this._all.add(nc); nc._onEnd = () => { this._all.delete(nc); if (nc._sid) this._sess.delete(nc._sid); losing.delete(nc); showBar(); }; return nc; }
+    _track(nc) { this._all.add(nc); if (this._wait) nc._waitMs = this._wait + (HOST_WAIT_MS - WAIT_MS); nc._onEnd = () => { this._all.delete(nc); if (nc._sid) this._sess.delete(nc._sid); losing.delete(nc); showBar(); }; return nc; }
 
     // ホスト：参加者の合図（hello）を受けとる。前からの続きなら、その人の回線を付けかえる
     _hello(link, h, peerId, meta, o) {
@@ -379,16 +388,19 @@
       try { ws = new WebSocket(wsUrl('/room/' + encodeURIComponent(this._wantId) + '?role=host&key=' + this._hostKey)); }
       catch (e) { this._relayDown = true; return; }
       this._ws = ws;
-      let opened = false, ping = null, quiet = 0;
+      let opened = false, ping = null, quiet = 0, asked = 0;
+      const drop = () => { try { ws.close(); } catch (e) {} if (this._ws === ws) ws.onclose({ code: 0 }); };
+      const probe = () => { if (!opened) return; if (ws.readyState !== 1) { drop(); return; } const n = ++asked; try { ws.send('ping'); } catch (e) { drop(); return; } setTimeout(() => { if (asked === n) drop(); }, PROBE_MS); };
+      probes.add(probe);
       ws.onmessage = ev => {
         const m = String(ev.data);
-        quiet = 0;
+        quiet = 0; asked++;
         if (m === 'pong') return;
         if (m[0] === 'c') {
           let o; try { o = JSON.parse(m.slice(1)); } catch (e) { return; }
           if (o.t === 'open') {
             opened = true; this._relayOk = true; this._relayDown = false; this._wsTry = 0;
-            ping = setInterval(() => { if (++quiet > 2) { try { ws.close(); } catch (e) {} if (this._ws === ws) ws.onclose({ code: 0 }); return; } try { ws.send('ping'); } catch (e) {} }, PING_MS);
+            ping = setInterval(() => { if (++quiet > 2) { drop(); return; } try { ws.send('ping'); } catch (e) {} }, PING_MS);
             const q = this._queue; this._queue = []; q.forEach(s => { try { ws.send(s); } catch (e) {} });
             if (this._pIdTaken) this._retryPeerLater();
             this._markOpen();
@@ -398,7 +410,7 @@
           } else if (o.t === 'guests') {
             const live = new Set((o.list || []).map(g => g.c));
             this._conns.forEach((l, cid) => { if (!live.has(cid)) { this._conns.delete(cid); if (l.onDown) l.onDown(); } });
-            (o.list || []).forEach(g => { if (!this._conns.has(g.c)) { this._relayGuest(g.c, g.meta); const l = this._conns.get(g.c); if (l) l.send({ __np: 'hello?' }); } });
+            (o.list || []).forEach(g => { if (!this._conns.has(g.c)) { this._relayGuest(g.c, g.meta, true); const l = this._conns.get(g.c); if (l) l.send({ __np: 'hello?' }); } });
             this._all.forEach(nc => { if (nc._mode === 'seq' && nc._link && nc._link.via === 'relay') { nc._raw({ __np: 'n', r: nc._in }); nc._resend(true); } }); // こちらの回線が切れていた間の分
           } else if (o.t === 'conn') {
             this._relayGuest(o.c, o.meta);
@@ -415,7 +427,7 @@
       let closed = false;
       ws.onclose = ev => {
         if (closed) return; closed = true;
-        clearInterval(ping);
+        clearInterval(ping); probes.delete(probe);
         if (this._ws !== ws && this._ws) return;
         this._ws = null;
         this._relayOk = false;
@@ -431,7 +443,8 @@
       ws.onerror = () => {};
     }
 
-    _relayGuest(cid, meta) {
+    // old：こちらがつなぐ前から、中継役にいた参加者（ホストの回線が切れていた間・ホストが開き直す前からの回線）
+    _relayGuest(cid, meta, old) {
       const l = { via: 'relay', send: d => {
         const s = 'd' + cid + '\n' + JSON.stringify(d);
         if (this._ws && this._relayOk && this._ws.readyState === 1) this._ws.send(s); else if (this._queue.length < 500) this._queue.push(s);
@@ -445,7 +458,12 @@
       const t = setTimeout(() => plain(), 3000);
       l.onDown = () => clearTimeout(t);
       l.onMsg = d => {
-        if (d && d.__np === 'hello') { clearTimeout(t); l.onMsg = l.onDown = null; this._hello(l, d, 'relay-' + cid, meta, { reliable: true }); } else plain(d);
+        // 中継役は、ホストの回線が切れても20秒は参加者の回線を残す。その間にホストが開き直すと、前のホストとの続きや、ホストがいない間に送られて捨てられた分のある回線が、こちらに来る。
+        // こちらの覚えている続きでなければ、覚えていないと返して、つなぎ直してもらう（受けると、参加者は済んだつもりのまま、アプリの入室の手順をやり直さない）
+        const gone = () => { clearTimeout(t); l.onMsg = l.onDown = null; try { l.send({ __np: 'gone' }); } catch (e) {} setTimeout(() => l.close(), 500); };
+        if (d && d.__np === 'hello') { if (old && !(typeof d.s === 'string' && this._sess.has(d.s))) { gone(); return; } clearTimeout(t); l.onMsg = l.onDown = null; this._hello(l, d, 'relay-' + cid, meta, { reliable: true }); }
+        else if (old && d && typeof d === 'object' && typeof d.__np === 'string') gone(); // 続きの番号を使う参加者の通（送り直し・見張り）が、合図より先に来た
+        else plain(d);
       };
     }
 
@@ -453,7 +471,7 @@
     connect(id, opts) {
       opts = opts || {};
       const nc = this._track(new NetConn(id, opts.metadata, opts)), sid = rand(24), base = relayBase();
-      nc._waitMs = WAIT_MS;
+      nc._waitMs = this._wait || WAIT_MS;
       nc.on('lost', () => { losing.add(nc); showBar(); }); nc.on('back', () => { losing.delete(nc); showBar(); });
       this._dial(id, opts, link => {
         if (nc._closed) { link.close(); return; }
@@ -471,7 +489,7 @@
       // つなぎ直し：つながって返事が来るまで、くり返す。元の回線が先に戻ったら、やめる
       let turn = 0;
       nc._redial = () => {
-        const my = ++turn, again = ms => setTimeout(go, ms);
+        const my = ++turn, t0 = Date.now(), again = ms => setTimeout(go, Date.now() - t0 > WAIT_MS ? ms * 4 : ms); // 長く待つときは、1分を過ぎたら間をあける
         const go = () => {
           if (my !== turn || nc._closed || !nc._lost || this.destroyed) return;
           if (this._p && this._p.disconnected && !this._p.destroyed) { try { this._p.reconnect(); } catch (e) {} }
@@ -519,10 +537,13 @@
         relayState = 'trying';
         try { ws = new WebSocket(wsUrl('/room/' + encodeURIComponent(id) + '?role=guest' + (opts.metadata !== undefined ? '&meta=' + encodeURIComponent(JSON.stringify(opts.metadata)) : ''))); }
         catch (e) { relayState = 'network'; finishFail(); return; }
-        let ping = null, wait = 0, link = null;
+        let ping = null, wait = 0, link = null, asked = 0, shut = false;
+        const drop = () => { try { ws.close(); } catch (e) {} ws.onclose(); };
+        const probe = () => { if (!link) return; if (ws.readyState !== 1) { drop(); return; } const n = ++asked; try { ws.send('ping'); } catch (e) { drop(); return; } setTimeout(() => { if (asked === n) drop(); }, PROBE_MS); };
+        probes.add(probe);
         ws.onmessage = ev => {
           const m = String(ev.data);
-          wait = 0;
+          wait = 0; asked++;
           if (m === 'pong') return;
           if (m[0] === 'c') {
             let o; try { o = JSON.parse(m.slice(1)); } catch (e) { return; }
@@ -544,7 +565,8 @@
           }
         };
         ws.onclose = () => {
-          clearInterval(ping);
+          if (shut) return; shut = true;
+          clearInterval(ping); probes.delete(probe);
           if (link) { if (link.onDown) link.onDown(); return; }
           if (relayState === 'trying') relayState = 'network';
           finishFail();
@@ -577,6 +599,12 @@
         if (relayBase()) later(startRelay);
         else if (!quiet) later(() => this.emit('error', { type: 'disconnected', message: 'Cannot connect to new Peer after disconnecting from server.' }));
       }
+    }
+
+    // 画面に戻った：中継役へのつなぎ直しを待っているところなら、待たずにつなぐ
+    _wake() {
+      if (this.destroyed || this._relayRejected) return;
+      if (this._wantId && !this._ws && relayBase()) { clearTimeout(this._wsTimer); this._wsTry = 0; this._startRelayHost(); }
     }
 
     reconnect() {
