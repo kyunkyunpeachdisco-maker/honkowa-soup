@@ -539,6 +539,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
         <button id="lib-clear">設定を外す</button>
         <button id="lib-save" class="primary">保存して同期</button>
       </div>
+      <p class="note">この端末でトークンを貼れないとき（AI が開いている画面など）は、ほかの端末から送ってもらえます。</p>
+      <p><button id="lib-recv">ほかの端末から送ってもらう</button></p>
+      <div id="lib-recv-box" class="hidden"><p class="note">次のページを、スマホなどで開いて送ってください。15分のあいだ、1回だけ使えます。</p>
+      <p class="note" style="word-break:break-all"><a id="lib-recv-link" target="_blank" rel="noopener noreferrer"></a></p></div>
+      <p class="note" id="lib-recv-msg"></p>
     </section>
 
     <section class="step">
@@ -660,6 +665,11 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
     <section class="step">
       <h3><span class="num">4</span>「保存」を押す</h3>
       <p class="note">別の端末で遊ぶときは、その端末でも同じキーを入れてください。</p>
+      <p class="note">この端末でキーを貼れないとき（AI が開いている画面など）は、ほかの端末から送ってもらえます。</p>
+      <p><button id="set-recv">ほかの端末から送ってもらう</button></p>
+      <div id="set-recv-box" class="hidden"><p class="note">次のページを、スマホなどで開いて送ってください。15分のあいだ、1回だけ使えます。</p>
+      <p class="note" style="word-break:break-all"><a id="set-recv-link" target="_blank" rel="noopener noreferrer"></a></p></div>
+      <p class="note" id="set-recv-msg"></p>
     </section>
 
     <p class="version" id="version-settings"></p>
@@ -671,11 +681,13 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
   </div>
 </div>
 
+<script src="secret-config.js"></script>
+<script src="secret-receive.js"></script>
 <script>
 'use strict';
 // ---- 保存（localStorage は必ず honkowa-soup- プレフィックス） ----
 // リリース時に release.yml がタグ名（例: v0.1.2）へ置き換える
-const APP_VERSION = 'v0.1.58';
+const APP_VERSION = 'v0.1.59';
 const versionLabel = APP_VERSION.startsWith('__') ? 'バージョン：開発版' : `バージョン：${APP_VERSION}`;
 const LS = 'honkowa-soup-';
 let storageWarned = false;
@@ -3347,6 +3359,51 @@ document.getElementById('set-save').onclick = () => {
   document.getElementById('nokey-note').classList.add('hidden');
 };
 document.getElementById('set-cancel').onclick = closeSettings;
+// ほかの端末からキー・トークンを送ってもらう（送る側は secret.html。部品は secret-receive.js、正本は game-relay の client/secret/）
+// 受け取ったら、手で入れて［保存］を押したときと同じ処理を通す。値は画面の文に出さない
+const recvStops = {};
+let libQuiet = '';   // 空でなければ、［保存して同期］の結果を箱（alert）で出さず、ここに入れる
+function startRecv(w) {
+  if (recvStops[w]) recvStops[w]();
+  const $ = id => document.getElementById(w + '-recv' + id);
+  const want = w === 'set' ? ['gemini-api-key', 'groq-api-key'] : ['github-pat', 'data-repo'];
+  const stop = recvStops[w] = secretReceive({
+    app: 'honkowa-soup',
+    fields: SECRET_APP.fields.filter(f => want.includes(f.k)),
+    onLink: url => { $('-link').href = $('-link').textContent = url; $('-box').classList.remove('hidden'); },
+    onState: (t, c) => { if (c) { $('-box').classList.add('hidden'); if (recvStops[w] === stop) delete recvStops[w]; } $('-msg').textContent = t; },
+    onGot: async v => {
+      if (w === 'set') {
+        if (!v['gemini-api-key'] && !v['groq-api-key']) throw new Error('キーが1つも届きませんでした');
+        if (v['gemini-api-key']) document.getElementById('set-key').value = v['gemini-api-key'];
+        if (v['groq-api-key']) document.getElementById('set-groq-key').value = v['groq-api-key'];
+        document.getElementById('set-save').onclick();
+        openSettings();   // ［保存］で画面が閉じるので、結果の文が見えるように開き直す
+        return 'キーを受け取って保存しました。';
+      } else {
+        document.getElementById('lib-repo').value = v['data-repo'] || myRepo.repo;   // リポジトリが届かなければ、いまの設定のまま
+        document.getElementById('lib-pat').value = v['github-pat'];
+        libQuiet = ' ';
+        try { await document.getElementById('lib-save').onclick(); }
+        finally { var said = libQuiet.trim(); libQuiet = ''; }
+        const err = document.getElementById('lib-error').textContent;
+        if (err) throw new Error(err);
+        return said || 'トークンを受け取りました。';
+      }
+    },
+  });
+}
+function recvByHash() {
+  if (location.hash !== '#receive' && location.hash !== '#receive-repo') return false;
+  const w = location.hash === '#receive' ? 'set' : 'lib';
+  history.replaceState(null, '', location.pathname + location.search);
+  document.getElementById(w === 'set' ? 'library' : 'settings').classList.add('hidden');
+  w === 'set' ? openSettings() : openLibrary();
+  startRecv(w);
+  return true;
+}
+document.getElementById('set-recv').onclick = () => startRecv('set');
+document.getElementById('lib-recv').onclick = () => startRecv('lib');
 document.getElementById('btn-settings').onclick = openSettings;
 const openAbout = () => document.getElementById('about').classList.remove('hidden');
 document.getElementById('btn-about').onclick = openAbout;
@@ -3466,7 +3523,8 @@ document.getElementById('lib-save').onclick = async () => {
     repoStatus = '';
     renderList();
     err.textContent = '';
-    alert(`データリポジトリ ${repo} を設定しました（${repoCache[repo].length}問）。` + note);
+    const doneMsg = `データリポジトリ ${repo} を設定しました（${repoCache[repo].length}問）。` + note;
+    if (libQuiet) libQuiet = doneMsg; else alert(doneMsg);   // ほかの端末から受け取ったときは、箱を出さない（AI のブラウザが止まる）
   } catch (e) {
     err.textContent = e.message;
   } finally { btn.disabled = false; }
@@ -3610,6 +3668,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     catch (e) { alert('共有リンクを読み込めませんでした。'); history.replaceState(null, '', location.pathname); }
   }
   showList();
+  // AI が開く画面で使う：#receive はキー、#receive-repo はデータリポジトリを、ほかの端末から送ってもらうのを待つ
+  window.addEventListener('hashchange', recvByHash);   // 開いたままの画面で、続けてもう一方を開いたとき
+  if (recvByHash()) return;
   if (!settings.key && !settings.groqKey && judgeMode === 'ai') openSettings();
 });
 </script>
