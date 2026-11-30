@@ -540,6 +540,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 
     <section class="step">
       <h3><span class="num">3</span>アプリに設定する</h3>
+      <p class="note">トークンを<a id="lib-kg-link" target="_blank" rel="noopener">キー・ターミナル</a>に登録しておくと、ここに入った状態で開きます（期限もそこで見張れます）。</p>
+      <p class="note hidden" id="lib-kg-note"></p>
       <label>トークン（手順2でコピーしたもの）
       <input type="password" id="lib-pat" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label>リポジトリ（手順1の名前のまま作ったなら空欄で大丈夫です）
@@ -623,6 +625,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
         <li>表示された <code>AIza…</code> をコピーして下に貼る</li>
       </ol>
       <input type="password" id="set-key" placeholder="AIza…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <p class="note hidden" id="set-kg-note"></p>
+      <p class="note">キーを<a id="set-kg-link" target="_blank" rel="noopener">キー・ターミナル</a>に登録しておくと、ここに入った状態で開きます。</p>
       <p class="note">無料枠あり・カード登録不要です。キーは後から同じ画面で再表示できるので、控えを取り損ねても大丈夫です。</p>
       <details>
         <summary>新規と既存、どちらを選ぶべきか</summary>
@@ -698,11 +702,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 
 <script src="secret-config.js"></script>
 <script src="secret-receive.js"></script>
+<script src="keygate.js"></script>
 <script>
 'use strict';
 // ---- 保存（localStorage は必ず honkowa-soup- プレフィックス） ----
 // リリース時に release.yml がタグ名（例: v0.1.2）へ置き換える
-const APP_VERSION = 'v0.1.60';
+const APP_VERSION = 'v0.1.61';
 const versionLabel = APP_VERSION.startsWith('__') ? 'バージョン：開発版' : `バージョン：${APP_VERSION}`;
 const LS = 'honkowa-soup-';
 let storageWarned = false;
@@ -3565,6 +3570,16 @@ function openSettings() {
   document.getElementById('set-groq-key').value = settings.groqKey;
   document.getElementById('set-groq-use').value = settings.groqUse;
   document.getElementById('set-error').textContent = '';
+  // 欄が空なら、キー・ターミナルに登録してあるキーを入れておく（保存は［保存］で。黙って置き換えない）
+  const kgGot = [];
+  if (window.keygate) {
+    const g = !settings.key && keygate.getApiKey('gemini'), q = !settings.groqKey && keygate.getApiKey('groq');
+    if (g) { document.getElementById('set-key').value = g; kgGot.push('Gemini'); }
+    if (q) { document.getElementById('set-groq-key').value = q; kgGot.push('Groq'); }
+  }
+  const kgNote = document.getElementById('set-kg-note');
+  kgNote.textContent = kgGot.length ? `キー・ターミナルに登録してある ${kgGot.join('・')} のキーを入れました。［保存］で使えるようになります。` : '';
+  kgNote.classList.toggle('hidden', !kgGot.length);
   document.getElementById('settings').classList.remove('hidden');
 }
 function closeSettings() { document.getElementById('settings').classList.add('hidden'); }
@@ -3627,6 +3642,12 @@ function recvByHash() {
 document.getElementById('set-recv').onclick = () => startRecv('set');
 document.getElementById('lib-recv').onclick = () => startRecv('lib');
 document.getElementById('btn-settings').onclick = openSettings;
+if (window.keygate) {
+  const back = location.origin + location.pathname;
+  document.getElementById('lib-kg-link').href = keygate.setupUrl({ app: 'honkowa-soup', role: 'owner-rw', back });
+  document.getElementById('set-kg-link').href = keygate.setupUrl({ service: 'gemini', back });
+  document.getElementById('inv-token').addEventListener('input', () => { invTokenFromKg = false; });
+}
 const openAbout = () => document.getElementById('about').classList.remove('hidden');
 document.getElementById('btn-about').onclick = openAbout;
 document.getElementById('intro-about').onclick = openAbout;
@@ -3708,7 +3729,20 @@ function openLibrary() {
   document.getElementById('lib-name').value = libNameShown = repoNameOf('mine');
   document.getElementById('inv-name').value = load('invite-name', '') || repoNameOf('mine') || (myRepo.repo.split('/')[0] || '');
   document.getElementById('inv-token').value = '';
+  invTokenFromKg = false;
   renderInviteKind();
+  // まだ設定していなければ、キー・ターミナルに登録してあるリポジトリとトークンを入れておく（保存は［保存して同期］で）
+  const kgNote = document.getElementById('lib-kg-note');
+  kgNote.classList.add('hidden');
+  if (window.keygate && !myRepo.pat) {
+    const repo = keygate.findRepo('honkowa-soup'), pat = repo && keygate.getToken(repo, 'owner-rw');
+    if (pat) {
+      document.getElementById('lib-repo').value = repo;
+      document.getElementById('lib-pat').value = pat;
+      kgNote.textContent = `キー・ターミナルに登録してあるリポジトリ（${repo}）とトークンを入れました。［保存して同期］で設定します。`;
+      kgNote.classList.remove('hidden');
+    }
+  }
   ['lib-error', 'inv-error'].forEach(id => document.getElementById(id).textContent = '');
   renderCollections();
   document.getElementById('library').classList.remove('hidden');
@@ -3760,8 +3794,14 @@ document.getElementById('lib-clear').onclick = async () => {
   document.getElementById('lib-repo').value = ''; document.getElementById('lib-pat').value = '';
   repoStatus = ''; rebuildPuzzles(); renderList();
 };
+let invTokenFromKg = false;   // 招待用のトークンの欄を、キー・ターミナルから入れたか（種類を変えたら入れ直す）
 function renderInviteKind() {
   const rw = document.getElementById('inv-kind').value === 'rw';
+  const inv = document.getElementById('inv-token');
+  if (window.keygate && myRepo.repo && (!inv.value || invTokenFromKg)) {
+    const t = keygate.getToken(myRepo.repo, rw ? 'friend-rw' : 'friend-ro') || '';
+    inv.value = t; invTokenFromKg = !!t;
+  }
   const tname = rw ? 'honkowa-soup-friends-write' : 'honkowa-soup-friends';
   document.getElementById('inv-token-link').href = `https://github.com/settings/personal-access-tokens/new?name=${tname}`;
   document.getElementById('inv-token-name').textContent = tname;
