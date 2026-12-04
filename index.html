@@ -444,7 +444,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
         <li><b>1台を回す</b>：「⚙ 編集」でグループ名とメンバーを登録し、「〇〇の番です」の順に端末を回します。進み具合はグループごとに保存されます</li>
         <li><b>人が出題者</b>：審判を「人が出題者」にすると AI なし・キーなしで遊べます。出題者が答えを見ながら、口頭の質問に答えます</li>
         <li><b>チャットで遊ぶ</b>：「⚙ 編集」で入れると、この端末がホストになり、ほかの人は招待リンクか QR コードで自分のスマホから参加します（参加する人はキー不要・入るにはホストの許可が要る）。人が出題者のときは問題ごとに親を選び、答えは親にだけ見えます</li>
-        <li>問題が終わると全員に星とコメントのアンケートが出ます（スキップ可）。評価は問題集のデータリポジトリに保存され、一覧の「★4.5（3）」から評価とコメントを見られます。「絞り込み」の「評価」でも探せます</li>
+        <li>問題が終わると全員に星とコメントのアンケートが出ます（スキップ可）。評価は問題集のデータリポジトリに保存され、一覧の「★4.5（3）」から評価とコメントを見られます。データリポジトリに入っていない問題（サンプルの問題や、まだ送っていない問題）の評価は、この端末にだけ残ります。「絞り込み」の「評価」でも探せます</li>
         <li>「問題と経過を共有」で、問題文とここまでの経過を LINE などに貼れます（答えは含まれません）</li>
       </ul>
     </details>
@@ -525,7 +525,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
       <p><a id="lib-kg-link" class="kg-btn hidden" target="_blank" rel="noopener">キー・ターミナルで設定する</a></p>
       <label>あなたの名前（任意。この問題集の問題の作者として一覧に出ます。友達にも見えます）
       <input type="text" id="lib-name" placeholder="例: たろう" maxlength="30"></label>
-      <p class="note">初回の保存時に、リポジトリへ案内ファイル（CLAUDE.md）を自動で作成します（既に CLAUDE.md があれば作りません）。claude.ai/code でこのリポジトリを開いて「問題を作って」と頼むと、Claude が案内ファイルに沿って問題を作り、リポジトリに追加します。Claude が作業用ブランチに保存した場合は、作られたプルリクエストを GitHub でマージ（Merge）すると、次にアプリを開いたときに出ます。<br>
+      <p class="note">claude.ai/code でこのリポジトリを開いて「問題を作って」と頼むと、Claude が問題を作り、リポジトリに追加します。Claude が作業用ブランチに保存した場合は、作られたプルリクエストを GitHub でマージ（Merge）すると、次にアプリを開いたときに出ます。<br>
       ほかの端末で使うときは、キー・ターミナルからその端末へ送れます。トークンの送信先は GitHub の API だけです。</p>
       <p class="error" id="lib-error"></p>
       <div class="row">
@@ -644,7 +644,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 'use strict';
 // ---- 保存（localStorage は必ず honkowa-soup- プレフィックス） ----
 // リリース時に release.yml がタグ名（例: v0.1.2）へ置き換える
-const APP_VERSION = 'v0.1.63';
+const APP_VERSION = 'v0.1.64';
 const versionLabel = APP_VERSION.startsWith('__') ? 'バージョン：開発版' : `バージョン：${APP_VERSION}`;
 const LS = 'honkowa-soup-';
 let storageWarned = false;
@@ -1229,7 +1229,7 @@ async function httpError(res, service, model) {
     quota = q.kind;
     if (q.kind === 'day') msg = `${service}（${model}）の今日の利用上限に達しました。上限は ${nextPacificMidnight()} ごろ（太平洋時間の0時）にリセットされます。進行は保存済みです。設定で別のモデルに切り替えるか、キー・ターミナルで Groq のキーを登録すると続けられます。`;
     else if (q.kind === 'minute') msg = `${service} の1分あたりの上限に当たりました。${q.sec ? q.sec + '秒' : '1分'}ほど待ってからもう一度試してください。`;
-    else msg = `${service} の無料枠の上限に当たりました。1分ほど待ってからもう一度試し、続く場合は今日の上限です（${service === 'Gemini' ? nextPacificMidnight() + 'ごろリセット・' : ''}進行は保存済み）。`;
+    else msg = `${service} の無料枠の上限に当たりました。1分ほど待ってからもう一度試してください。何度も続く場合は、今日の上限に達しています（${service === 'Gemini' ? nextPacificMidnight() + 'ごろリセット・' : ''}進行は保存済み）。`;
   } else {
     msg = res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404 ? `${service} のAPIキーかモデル名が正しくないようです。設定を確認してください。`
       : res.status >= 500 ? `${service} 側が混み合っているようです。少し待ってからもう一度試してください。`
@@ -1808,7 +1808,7 @@ async function openRoom(g) {
     room.error = e.type === 'unavailable-id' && e.message === 'replaced' ? 'この部屋は、別のタブで開き直されました。こちらで続けるときは「開き直す」を押してください。'
       : e.type === 'unavailable-id' ? 'この部屋は、別の端末かタブで開かれています。そちらの画面を閉じてから「開き直す」を押してください。'
       : ['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type) ? '仲介サーバーにつながりません。通信状態を確かめて「開き直す」を押してください。'
-      : `部屋を開けませんでした（${e.type}）`;
+      : '部屋を開けませんでした。通信状態を確かめて「開き直す」を押してください。';   // エラーの種類の名前は出さない（#105）
     // 別のタブがこの部屋を開き直した：こちらは閉じる（直接つながっている参加者を、こちらに残さない。取り合いもしない）
     if (e.type === 'unavailable-id' && e.message === 'replaced' && room.peer === peer) {
       try { peer.destroy(); } catch (x) { /* 閉じる途中の失敗は無視 */ }
@@ -2356,7 +2356,7 @@ async function startClient(code) {
     conn.on('data', d => { if (client.conn === conn) onClientData(d); });
     conn.on('close', () => { if (client.conn === conn) clientDown('lost'); });
   });
-  peer.on('error', e => { if (client.peer === peer && !client.down) clientDown(e.type === 'peer-unavailable' ? 'nohost' : 'error', e.type); });
+  peer.on('error', e => { if (client.peer === peer && !client.down) clientDown(e.type === 'peer-unavailable' ? 'nohost' : 'error', '通信状態を確かめてください。'); });
 }
 function onClientData(d) {
   if (!d || typeof d !== 'object') return;
@@ -2491,7 +2491,7 @@ function renderJoin(stage, detail) {
   if (stage === 'connecting') v.appendChild(el('p', 'note', 'ホストにつないでいます…'));
   else if (stage === 'nohost') { v.appendChild(el('p', '', '部屋が見つかりません。ホストの端末でアプリが開いていて、部屋が「開いています」になっているか確かめてください。')); auto(); v.appendChild(retry()); }
   else if (stage === 'lost') { v.appendChild(el('p', '', 'ホストとの接続が切れました。')); auto(); v.appendChild(retry()); }
-  else if (stage === 'error') { v.appendChild(el('p', 'error', `つなげませんでした（${detail}）。`)); auto(); v.appendChild(retry()); }
+  else if (stage === 'error') { v.appendChild(el('p', 'error', 'つなげませんでした。' + (detail || ''))); auto(); v.appendChild(retry()); }   // detail は日本語の文（#105）
   else if (stage === 'replaced') {
     v.appendChild(el('p', '', 'ほかのタブ（画面）から、同じ名前でこの部屋に入り直しました。こちらの画面では、つなぎ直しません。'));
     const b = el('button', '', 'こちらの画面でつなぐ'); b.onclick = () => startClient(client.code);
@@ -3522,7 +3522,7 @@ function kgShow(id, { info, label = '', usingSaved = false, missing = '未登録
   let t;
   if (!window.keygate) t = 'キー・ターミナルを読み込めませんでした。' + (usingSaved ? `この端末のアプリに前から保存してある値で動いています${label ? '（' + label + '）' : ''}。` : '');
   else if (info) t = `キー・ターミナルで登録済み${label ? '：' + label : ''}（${kgExpiry(info.expires)}）`;
-  else if (usingSaved) t = `この端末のアプリに前から保存してある値で動いています${label ? '（' + label + '）' : ''}。キー・ターミナルで取り込むと、期限も見張れます。`;
+  else if (usingSaved) t = `この端末のアプリに前から保存してある値で動いています${label ? '（' + label + '）' : ''}。キー・ターミナルで取り込むと、期限も表示されます。`;
   else t = missing;
   document.getElementById(id + '-status').textContent = t;
   const a = document.getElementById(id + '-link'), url = kg('setupUrl', { ...setup, back: KG_BACK });
