@@ -644,7 +644,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 'use strict';
 // ---- 保存（localStorage は必ず honkowa-soup- プレフィックス） ----
 // リリース時に release.yml がタグ名（例: v0.1.2）へ置き換える
-const APP_VERSION = 'v0.1.64';
+const APP_VERSION = 'v0.1.65';
 const versionLabel = APP_VERSION.startsWith('__') ? 'バージョン：開発版' : `バージョン：${APP_VERSION}`;
 const LS = 'honkowa-soup-';
 let storageWarned = false;
@@ -1462,6 +1462,7 @@ const isBuiltinGroup = id => id === 'solo' || id === 'solo-human';
 function loadGroups() {
   const g = load('groups', []);
   const builtins = [SOLO, SOLO_HUMAN].map(b => ({ ...b, ...(g.find(x => x.id === b.id) || {}) }));
+  Object.assign(builtins[1], { judge: SOLO_HUMAN.judge, npc: SOLO_HUMAN.npc });   // 「問題を閲覧する」は、いつも AI なし（審判を AI に変えると、開くたびにキーの設定が出ていた。#85）
   return [...builtins, ...g.filter(x => !isBuiltinGroup(x.id))];
 }
 function currentGroup() { const gs = loadGroups(); return gs.find(g => g.id === load('group', 'solo')) || gs[0]; }
@@ -3428,6 +3429,7 @@ function openGroup(g) {
   document.getElementById('g-chat').checked = g ? !!g.chat : true;   // 新しいグループはチャットで遊ぶから始める
   const solo = !!g && isBuiltinGroup(g.id);
   ['g-chat-wrap', 'g-chat-note'].forEach(id => document.getElementById(id).classList.toggle('hidden', solo));
+  ['g-judge', 'g-npc'].forEach(id => document.getElementById(id).closest('label').classList.toggle('hidden', !!g && g.id === SOLO_HUMAN.id));
   document.getElementById('g-delete').classList.toggle('hidden', !g || solo);
   document.getElementById('g-error').textContent = '';
   document.getElementById('group-modal').classList.remove('hidden');
@@ -3865,7 +3867,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   // AI が開く画面で使う：#receive はキー、#receive-repo はデータリポジトリを、ほかの端末から送ってもらうのを待つ
   window.addEventListener('hashchange', recvByHash);   // 開いたままの画面で、続けてもう一方を開いたとき
   if (recvByHash()) return;
-  if (!settings.key && !settings.groqKey && judgeMode === 'ai') openSettings();
 });
 </script>
 </body>
