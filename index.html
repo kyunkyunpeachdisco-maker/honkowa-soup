@@ -536,7 +536,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 
     <section class="step">
       <h3><span class="num">2</span>友達に問題集を渡す（招待リンク）</h3>
-      <p class="note">データリポジトリを非公開のまま、友達に渡せます。友達は GitHub アカウント不要です。招待リンクは2種類あります。リンクには友達用のトークン（キー・ターミナルで登録したもの）が入ります。遊ぶだけの招待リンクは、キー・ターミナルで作れます。キー・ターミナルで作ったリンクも、このアプリで作ったリンクも、同じように使えます。</p>
+      <p class="note">データリポジトリを非公開のまま、友達に渡せます。友達は GitHub アカウント不要です。招待リンクは2種類あります。遊ぶだけのリンクには、友達用の読むだけのトークン（キー・ターミナルで登録したもの）が入ります。遊ぶだけの招待リンクは、キー・ターミナルで作れます。問題を追加できるリンクにはトークンは入らず、GitHub でこのリポジトリの共同編集者に招待した友達だけが使えます。キー・ターミナルで作ったリンクも、このアプリで作ったリンクも、同じように使えます。</p>
       <label>招待の種類
       <select id="inv-kind">
         <option value="ro">遊ぶだけ（読み取り専用）</option>
@@ -547,6 +547,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
       <label>問題集の名前（友達の画面に出ます）
       <input type="text" id="inv-name" placeholder="例: たろう"></label>
       <p class="note" id="inv-warn"></p>
+      <p><a id="inv-collab-link" class="kg-btn hidden" target="_blank" rel="noopener">GitHub で共同編集者を招待する</a></p>
       <p class="error" id="inv-error"></p>
       <p><button id="inv-make" class="primary">招待リンクを作る</button></p>
     </section>
@@ -644,7 +645,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 'use strict';
 // ---- 保存（localStorage は必ず honkowa-soup- プレフィックス） ----
 // リリース時に release.yml がタグ名（例: v0.1.2）へ置き換える
-const APP_VERSION = 'master-786840d';
+const APP_VERSION = 'master-f9e071d';
 const versionLabel = APP_VERSION.startsWith('__') ? 'バージョン：開発版' : `バージョン：${APP_VERSION}`;
 const LS = 'honkowa-soup-';
 let storageWarned = false;
@@ -893,7 +894,7 @@ async function addCustomPuzzles(pkgs, dest) {
 // 書き込める友達の問題集へ追加する（端末内には置かない）
 async function addToCollection(pkgs, c) {
   for (const pkg of pkgs) {
-    await ghPutPuzzle(pkg, c.repo, c.token);
+    await ghPutPuzzle(pkg, c.repo, colToken(c));
     repoCache[c.repo] = [...(repoCache[c.repo] || []).filter(p => p.pub.id !== pkg.pub.id), pkg];
     if (!addedByMe(c.repo, pkg.pub.id)) myAdditions.push({ repo: c.repo, id: pkg.pub.id });
   }
@@ -907,7 +908,7 @@ async function removeCustomPuzzle(id) {
   if (typeof ent.from === 'object') {
     const c = ent.from;
     if (!c.writable || !addedByMe(c.repo, id)) return;
-    await ghDeletePuzzle(id, c.repo, c.token);
+    await ghDeletePuzzle(id, c.repo, colToken(c));
     repoCache[c.repo] = (repoCache[c.repo] || []).filter(p => p.pub.id !== id);
     myAdditions = myAdditions.filter(a => !(a.repo === c.repo && a.id === id));
     saveRepoCache(); save('my-additions', myAdditions);
@@ -1139,12 +1140,14 @@ async function syncRepos() {
     } catch (e) { msgs.push(`データリポジトリを読み込めませんでした：${e.message}`); }
   }
   await Promise.all(collections.map(async c => {
-    try { repoCache[c.repo] = (await fetchRepoPuzzles(c.repo, c.token)).pkgs; }
+    const t = colToken(c);
+    if (!t) { msgs.push(`「${c.name}」を読み込めませんでした：` + COLLAB_HELP); return; }
+    try { repoCache[c.repo] = (await fetchRepoPuzzles(c.repo, t)).pkgs; }
     catch (e) { msgs.push(`「${c.name}」を読み込めませんでした：${e.message}`); }
   }));
   saveRepoCache();
   // 評価（失敗しても遊ぶのには困らないので、知らせない）
-  const reviewSrc = [...(myRepo.repo && myRepo.pat ? [[myRepo.repo, myRepo.pat]] : []), ...collections.map(c => [c.repo, c.token])];
+  const reviewSrc = [...(myRepo.repo && myRepo.pat ? [[myRepo.repo, myRepo.pat]] : []), ...collections.map(c => [c.repo, colToken(c)]).filter(([, t]) => t)];
   await Promise.all(reviewSrc.map(async ([repo, token]) => { try { reviewCache[repo] = await fetchRepoReviews(repo, token); } catch (e) { /* 控えのまま */ } }));
   Object.keys(reviewCache).forEach(r => { if (!reviewSrc.some(([x]) => x === r)) delete reviewCache[r]; });
   save('review-cache', reviewCache);
@@ -1153,24 +1156,33 @@ async function syncRepos() {
   if (!document.getElementById('view-list').classList.contains('hidden')) renderList();
 }
 
-// ---- 友達への招待リンク（読み取り専用トークン入り） ----
-// writable：問題を追加できる招待（トークンは Contents: Read and write）
+// ---- 友達への招待リンク ----
+// 遊ぶだけ：友達用の読むだけのトークン入り。writable（前からある、問題を追加できる招待）：書き込めるトークン入り。今は作らず、受け取りだけ続ける
 async function makeInviteLink(token, name, writable) {
   await fetchRepoPuzzles(myRepo.repo, token, true);   // 読めるトークンか確かめる
   return `${location.origin}${location.pathname}#i=${await encodeJson({ r: myRepo.repo, t: token, n: name, ...(writable ? { w: 1 } : {}) })}`;
 }
+// 問題を追加できる招待（共同編集）：リンクにトークンは入れない。GitHub で共同編集者に招待された友達が、自分のキー・ターミナルの GitHub 連携で読み書きする
+async function makeCollabLink(name) {
+  return `${location.origin}${location.pathname}#i=${await encodeJson({ r: myRepo.repo, n: name, w: 1, c: 1 })}`;
+}
+// 問題集を読み書きするトークン：共同編集の問題集は、この端末のキー・ターミナルの GitHub 連携（なければ空）。それ以外は招待リンクで受け取ったもの
+function colToken(c) { return !c ? '' : c.collab ? (kg('getToken', c.repo, 'owner-rw') || '') : c.token; }
+const COLLAB_HELP = '問題を追加するには、持ち主から GitHub の共同編集者の招待を受けて承諾し、キー・ターミナルで GitHub 連携をして、このリポジトリを選んでください。';
 async function openInvite(code) {
   history.replaceState(null, '', location.pathname);
   const d = await decodeJson(code);
-  if (!d || !d.r || !d.t) throw new Error('招待リンクの形式が正しくありません。');
+  if (!d || !d.r || (!d.t && !d.c) || !/^[\w.-]+\/[\w.-]+$/.test(String(d.r))) throw new Error('招待リンクの形式が正しくありません。');
   if (d.r === myRepo.repo) { tell('これはあなた自身の問題集の招待リンクです。'); return; }
   const kind = d.w ? '問題の追加もできます' : '読み取り専用です';
   const intro = settings.key || settings.groqKey ? '' :
     '「本当にあった怖いスープ」への招待です。実際の記録をもとにした謎を、AIや友達と順番に質問しながら解く水平思考クイズです。\n' +
     'AIと遊ぶには Google の Gemini APIキー（無料）が1つ要ります。誰か1人が出題者になって遊ぶなら、キーは要りません（一覧の上の「⚙ 編集」で切り替え）。\n\n';
   if (!await ask(`${intro}「${d.n || d.r}」の問題集を読み込みますか？\n（${kind}。答えは答え合わせまで表示されません）`, '読み込む')) return;
-  const pkgs = (await fetchRepoPuzzles(d.r, d.t)).pkgs;
-  collections = [...collections.filter(c => c.repo !== d.r), { repo: d.r, token: d.t, name: String(d.n || d.r), writable: !!d.w }];
+  const token = d.c ? kg('getToken', d.r, 'owner-rw') : d.t;
+  if (!token) throw new Error(`「${d.n || d.r}」の問題集は、共同編集の招待です。` + COLLAB_HELP + '済んだら、もう一度この招待リンクを開いてください。');
+  const pkgs = (await fetchRepoPuzzles(d.r, token)).pkgs;
+  collections = [...collections.filter(c => c.repo !== d.r), d.c ? { repo: d.r, token: '', name: String(d.n || d.r), writable: true, collab: true } : { repo: d.r, token: d.t, name: String(d.n || d.r), writable: !!d.w }];
   save('collections', collections);
   repoCache[d.r] = pkgs; saveRepoCache();
   rebuildPuzzles();
@@ -2302,7 +2314,7 @@ function writableRepos() {
 function tokenFor(repo) {
   if (repo === myRepo.repo && myRepo.pat) return myRepo.pat;
   const c = collections.find(x => x.repo === repo && x.writable);
-  return c ? c.token : '';
+  return colToken(c);
 }
 function deviceId() {
   let id = load('device-id', '');
@@ -3463,7 +3475,7 @@ function toggleFavorite(id) {
 // ---- 問題の編集（自分の問題だけ。問題データを直接直す） ----
 let editingId = null, editingSha = null;
 function editTarget(ent) {
-  if (typeof ent.from === 'object') return { repo: ent.from.repo, token: ent.from.token };
+  if (typeof ent.from === 'object') return { repo: ent.from.repo, token: colToken(ent.from) };
   if (ent.from === 'mine') return { repo: myRepo.repo, token: myRepo.pat };
   return null;
 }
@@ -3668,19 +3680,29 @@ function renderLibStatus() {
   document.getElementById('lib-clear').classList.toggle('hidden', !savedRepo.pat);
   renderInviteStatus();
 }
-function inviteRole() { return document.getElementById('inv-kind').value === 'rw' ? 'friend-rw' : 'friend-ro'; }
+function inviteRole() { return document.getElementById('inv-kind').value === 'rw' ? 'collab' : 'friend-ro'; }
 function renderInviteStatus() {
   const role = inviteRole(), repo = myRepo.repo;
+  // 問題を追加できる招待は共同編集：友達用のトークンは使わない。持ち主が GitHub で招待する画面へ案内する
+  const ca = document.getElementById('inv-collab-link');
+  ca.classList.toggle('hidden', role !== 'collab' || !/^[\w.-]+\/[\w.-]+$/.test(repo));
+  if (role === 'collab') {
+    if (/^[\w.-]+\/[\w.-]+$/.test(repo)) ca.href = `https://github.com/${repo}/settings/access`;
+    document.getElementById('inv-kg-status').textContent = repo ? '' : '先に手順1でデータリポジトリを設定してください。';
+    document.getElementById('inv-kg-link').classList.add('hidden');
+    document.getElementById('inv-make').textContent = '招待リンクを作る';
+    return;
+  }
   kgShow('inv-kg', {
     info: repo && kg('getTokenInfo', repo, role),
-    label: repo && `${repo} の友達用（${role === 'friend-rw' ? '問題を追加できる' : '読むだけ'}）`,
-    missing: repo ? `友達用のトークン（${role === 'friend-rw' ? '問題を追加できる' : '読むだけ'}）が未登録です。キー・ターミナルで登録すると、招待リンクを作れます。` : '先に手順1でデータリポジトリを設定してください。',
+    label: repo && `${repo} の友達用（読むだけ）`,
+    missing: repo ? '友達用のトークン（読むだけ）が未登録です。キー・ターミナルで登録すると、招待リンクを作れます。' : '先に手順1でデータリポジトリを設定してください。',
     setup: { app: KG_APP, role },
   });
   // 遊ぶだけの招待リンクは、キー・ターミナルで作る（トークンの登録と同じ画面）。このアプリで作るボタンは、移る間だけ残す
-  const ready = role === 'friend-ro' && repo && kg('getTokenInfo', repo, role);
+  const ready = repo && kg('getTokenInfo', repo, role);
   document.getElementById('inv-kg-link').textContent = ready ? 'キー・ターミナルで招待リンクを作る' : 'キー・ターミナルで設定する';
-  document.getElementById('inv-make').textContent = role === 'friend-ro' ? 'このアプリで作る（これまでの方法）' : '招待リンクを作る';
+  document.getElementById('inv-make').textContent = 'このアプリで作る（これまでの方法）';
 }
 function openLibrary() {
   document.getElementById('lib-name').value = libNameShown = repoNameOf('mine');
@@ -3734,7 +3756,7 @@ function renderInviteKind() {
   const rw = document.getElementById('inv-kind').value === 'rw';
   renderInviteStatus();
   document.getElementById('inv-warn').innerHTML = rw
-    ? '<b>このリンクを持つ人は、問題の追加だけでなく削除もできます。信頼できる友達にだけ渡してください。</b>やめたいときは GitHub でこのトークンを削除してください（消された問題も GitHub の履歴から戻せます）。'
+    ? '<b>問題を追加できるのは、GitHub でこのリポジトリの共同編集者に招待した友達だけです。</b>①下のボタンから GitHub で友達を招待する ②友達は招待を承諾し、自分のキー・ターミナルで GitHub 連携をして、このリポジトリを選ぶ ③このアプリで作った招待リンクを友達に渡す。リンクにトークンは入りません。共同編集者は問題の追加だけでなく削除もできます（消された問題も GitHub の履歴から戻せます）。やめたいときは、GitHub で共同編集者から外してください。'
     : '招待リンクを知っている人は誰でも問題集（答えを含む）を読めます。渡すのをやめたいときは、GitHub でこのトークンを削除してください（リンクが使えなくなります）。';
 }
 document.getElementById('inv-kind').onchange = renderInviteKind;
@@ -3743,17 +3765,29 @@ document.getElementById('inv-make').onclick = async () => {
   const name = document.getElementById('inv-name').value.trim() || myRepo.repo.split('/')[0];
   const rw = document.getElementById('inv-kind').value === 'rw';
   if (!myRepo.repo) { err.textContent = '先に手順1でデータリポジトリを設定してください'; return; }
+  if (rw) {
+    // 共同編集の招待：トークンは入れない
+    const url = await makeCollabLink(name);
+    save('invite-name', name);
+    err.textContent = '';
+    if (navigator.share) {
+      try { await navigator.share({ title: '本当にあった怖いスープ', text: `「${name}」の問題集への招待（問題を追加できます）`, url }); return; }
+      catch (e) { if (e.name === 'AbortError') return; }
+    }
+    tell(await copyText(url) ? '招待リンクをコピーしました。GitHub で共同編集者に招待した友達に送ってください。' : 'コピーできませんでした。');
+    return;
+  }
   // リンクに入れる友達用のトークンは、キー・ターミナルに登録したもの（このアプリには前から保存していない）
-  const token = kg('getToken', myRepo.repo, rw ? 'friend-rw' : 'friend-ro');
+  const token = kg('getToken', myRepo.repo, 'friend-ro');
   if (!token) { err.textContent = '友達用のトークンが未登録です。「キー・ターミナルで設定する」から登録してください'; return; }
   if (token === myRepo.pat) { err.textContent = 'これはあなた用のトークンです。友達用のトークンを別に発行してください（渡すのをやめるとき、友達の分だけ止められるようにするため）'; return; }
   err.textContent = '確認中…'; btn.disabled = true;
   try {
-    const url = await makeInviteLink(token, name, rw);
+    const url = await makeInviteLink(token, name, false);
     save('invite-name', name);
     err.textContent = '';
     if (navigator.share) {
-      try { await navigator.share({ title: '本当にあった怖いスープ', text: `「${name}」の問題集への招待` + (rw ? '（問題を追加できます）' : ''), url }); return; }
+      try { await navigator.share({ title: '本当にあった怖いスープ', text: `「${name}」の問題集への招待`, url }); return; }
       catch (e) { if (e.name === 'AbortError') return; }
     }
     tell(await copyText(url) ? '招待リンクをコピーしました。友達に送ってください。' : 'コピーできませんでした。');
