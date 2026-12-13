@@ -536,7 +536,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 
     <section class="step">
       <h3><span class="num">2</span>友達に問題集を渡す（招待リンク）</h3>
-      <p class="note">データリポジトリを非公開のまま、友達に渡せます。友達は GitHub アカウント不要です。招待リンクは2種類あります。リンクには友達用のトークン（キー・ターミナルで登録したもの）が入ります。</p>
+      <p class="note">データリポジトリを非公開のまま、友達に渡せます。友達は GitHub アカウント不要です。招待リンクは2種類あります。リンクには友達用のトークン（キー・ターミナルで登録したもの）が入ります。遊ぶだけの招待リンクは、キー・ターミナルで作れます。キー・ターミナルで作ったリンクも、このアプリで作ったリンクも、同じように使えます。</p>
       <label>招待の種類
       <select id="inv-kind">
         <option value="ro">遊ぶだけ（読み取り専用）</option>
@@ -644,7 +644,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 'use strict';
 // ---- 保存（localStorage は必ず honkowa-soup- プレフィックス） ----
 // リリース時に release.yml がタグ名（例: v0.1.2）へ置き換える
-const APP_VERSION = 'v0.1.65';
+const APP_VERSION = 'master-786840d';
 const versionLabel = APP_VERSION.startsWith('__') ? 'バージョン：開発版' : `バージョン：${APP_VERSION}`;
 const LS = 'honkowa-soup-';
 let storageWarned = false;
@@ -934,8 +934,10 @@ function ghHeaders(token, raw) {
   };
 }
 function ghUrl(repo, path) { return `https://api.github.com/repos/${repo}/contents/${path}`; }
+// 自分のデータリポジトリを、キー・ターミナルの GitHub 連携で使っているか（401 のときの案内を足す）
+function kgViaLink() { const o = kgOwner(); const i = o && kg('getTokenInfo', o.repo, 'owner-rw'); return !!(i && i.via === 'link'); }
 function ghErrorText(status) {
-  if (status === 401) return 'トークンが無効か、期限切れです';
+  if (status === 401) return kgViaLink() ? 'トークンが無効か、期限切れです（キー・ターミナルの GitHub 連携を使っているときは、キー・ターミナルで連携を確かめてください）' : 'トークンが無効か、期限切れです';
   if (status === 403) return 'トークンの権限が足りません（Contents の権限と対象リポジトリを確認してください）';
   if (status === 404) return 'リポジトリが見つかりません（名前と、トークンの対象リポジトリを確認してください）';
   return `GitHub のエラー（${status}）`;
@@ -3523,6 +3525,7 @@ function kgExpiry(exp) {
 function kgShow(id, { info, label = '', usingSaved = false, missing = '未登録です。', setup }) {
   let t;
   if (!window.keygate) t = 'キー・ターミナルを読み込めませんでした。' + (usingSaved ? `この端末のアプリに前から保存してある値で動いています${label ? '（' + label + '）' : ''}。` : '');
+  else if (info && info.via === 'link') t = `キー・ターミナルの GitHub 連携で使えます${label ? '：' + label : ''}`;
   else if (info) t = `キー・ターミナルで登録済み${label ? '：' + label : ''}（${kgExpiry(info.expires)}）`;
   else if (usingSaved) t = `この端末のアプリに前から保存してある値で動いています${label ? '（' + label + '）' : ''}。キー・ターミナルで取り込むと、期限も表示されます。`;
   else t = missing;
@@ -3674,6 +3677,10 @@ function renderInviteStatus() {
     missing: repo ? `友達用のトークン（${role === 'friend-rw' ? '問題を追加できる' : '読むだけ'}）が未登録です。キー・ターミナルで登録すると、招待リンクを作れます。` : '先に手順1でデータリポジトリを設定してください。',
     setup: { app: KG_APP, role },
   });
+  // 遊ぶだけの招待リンクは、キー・ターミナルで作る（トークンの登録と同じ画面）。このアプリで作るボタンは、移る間だけ残す
+  const ready = role === 'friend-ro' && repo && kg('getTokenInfo', repo, role);
+  document.getElementById('inv-kg-link').textContent = ready ? 'キー・ターミナルで招待リンクを作る' : 'キー・ターミナルで設定する';
+  document.getElementById('inv-make').textContent = role === 'friend-ro' ? 'このアプリで作る（これまでの方法）' : '招待リンクを作る';
 }
 function openLibrary() {
   document.getElementById('lib-name').value = libNameShown = repoNameOf('mine');
